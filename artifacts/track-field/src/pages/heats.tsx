@@ -1,11 +1,10 @@
 import { useState } from "react";
 import { useAppState } from "@/lib/storage";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
+import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { Shuffle, ListOrdered, ChevronDown, ChevronUp, ArrowLeftRight } from "lucide-react";
+import { Shuffle, ArrowLeftRight, Download } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -14,16 +13,18 @@ import {
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
-import { computeBestMark, parseMark } from "@/lib/marks";
+import { parseMark } from "@/lib/marks";
+import { generateCSV } from "@/lib/csv";
 import { Event, Student } from "@/types";
+
+// ─── Distribution logic ───────────────────────────────────────────────────────
 
 function distributeStudents(
   students: Student[],
   event: Event,
   strategy: "random" | "seeded",
   method: "numGroups" | "maxSize",
-  value: number,
-  groupByPeriod: boolean
+  value: number
 ): Student[] {
   const numGroups = method === "numGroups" ? value : Math.max(1, Math.ceil(students.length / value));
   let ordered = [...students];
@@ -43,16 +44,6 @@ function distributeStudents(
     ordered = ordered.sort(() => Math.random() - 0.5);
   }
 
-  if (groupByPeriod) {
-    const byPeriod: Record<string, Student[]> = {};
-    for (const s of ordered) {
-      const p = s.period || "?";
-      if (!byPeriod[p]) byPeriod[p] = [];
-      byPeriod[p].push(s);
-    }
-    ordered = Object.values(byPeriod).flat();
-  }
-
   const groups: Student[][] = Array.from({ length: numGroups }, () => []);
 
   if (strategy === "seeded") {
@@ -61,55 +52,69 @@ function distributeStudents(
     for (const student of ordered) {
       groups[groupIdx].push(student);
       if (forward) {
-        if (groupIdx === numGroups - 1) { forward = false; }
-        else { groupIdx++; }
+        if (groupIdx === numGroups - 1) forward = false;
+        else groupIdx++;
       } else {
-        if (groupIdx === 0) { forward = true; }
-        else { groupIdx--; }
+        if (groupIdx === 0) forward = true;
+        else groupIdx--;
       }
     }
   } else {
-    ordered.forEach((s, i) => {
-      groups[i % numGroups].push(s);
-    });
+    ordered.forEach((s, i) => { groups[i % numGroups].push(s); });
   }
 
   return students.map(student => {
-    const groupNum = groups.findIndex(g => g.find(s => s.id === student.id));
+    const groupNum = groups.findIndex(g => g.some(s => s.id === student.id));
     if (groupNum === -1) return student;
     const laneIdx = groups[groupNum].findIndex(s => s.id === student.id);
     const entries = [...student.entries];
     const existingIdx = entries.findIndex(e => e.eventId === event.id);
-    const updatedEntry = { eventId: event.id, group: groupNum + 1, lane: laneIdx + 1, marks: existingIdx >= 0 ? entries[existingIdx].marks : [], bestMark: existingIdx >= 0 ? entries[existingIdx].bestMark : undefined, status: existingIdx >= 0 ? entries[existingIdx].status : undefined };
-    if (existingIdx >= 0) {
-      entries[existingIdx] = updatedEntry;
-    } else {
-      entries.push(updatedEntry);
-    }
+    const updatedEntry = {
+      eventId: event.id,
+      group: groupNum + 1,
+      lane: laneIdx + 1,
+      marks: existingIdx >= 0 ? entries[existingIdx].marks : [],
+      bestMark: existingIdx >= 0 ? entries[existingIdx].bestMark : undefined,
+      status: existingIdx >= 0 ? entries[existingIdx].status : undefined,
+    };
+    if (existingIdx >= 0) entries[existingIdx] = updatedEntry;
+    else entries.push(updatedEntry);
     return { ...student, entries };
   });
 }
+
+// ─── Page ─────────────────────────────────────────────────────────────────────
 
 export default function Heats() {
   const { state, updateState } = useAppState();
   const { toast } = useToast();
   const [selectedEventId, setSelectedEventId] = useState<string>(state.events[0]?.id ?? "");
+  const [filterPeriod, setFilterPeriod] = useState<string>("");
   const [distributeOpen, setDistributeOpen] = useState(false);
   const [strategy, setStrategy] = useState<"random" | "seeded">("random");
   const [method, setMethod] = useState<"numGroups" | "maxSize">("maxSize");
   const [value, setValue] = useState(8);
-  const [groupByPeriod, setGroupByPeriod] = useState(false);
   const [reassignOpen, setReassignOpen] = useState(false);
   const [reassignStudent, setReassignStudent] = useState<Student | null>(null);
   const [newGroup, setNewGroup] = useState(1);
 
   const event = state.events.find(e => e.id === selectedEventId);
-  const assignedStudents = event ? state.students.filter(s => s.entries.some(e => e.eventId === selectedEventId)) : [];
+  const assignedStudents = event
+    ? state.students.filter(s => s.entries.some(e => e.eventId === selectedEventId))
+    : [];
 
+  // All distinct periods among assigned students
+  const periods = Array.from(new Set(assignedStudents.map(s => s.period).filter(Boolean))).sort();
   const groupLabel = event?.groupingType === "Heats" ? "Heat" : "Flight";
 
+  // Students visible under current period filter
+  const visibleStudents = filterPeriod
+    ? assignedStudents.filter(s => s.period === filterPeriod)
+    : assignedStudents;
+
+  // Build group map from visible students
   const groupMap: Record<number, Student[]> = {};
-  for (const student of assignedStudents) {
+  for (const student of visibleStudents) {
     const entry = student.entries.find(e => e.eventId === selectedEventId);
     const g = entry?.group ?? 0;
     if (!groupMap[g]) groupMap[g] = [];
@@ -117,23 +122,32 @@ export default function Heats() {
   }
   const sortedGroups = Object.keys(groupMap).map(Number).sort((a, b) => a - b);
 
+  // ── Distribute ──────────────────────────────────────────────────────────────
   const handleDistribute = () => {
-    const hasExisting = assignedStudents.some(s => {
+    // Distribute only the currently visible (period-filtered) students
+    const targets = filterPeriod
+      ? assignedStudents.filter(s => s.period === filterPeriod)
+      : assignedStudents;
+
+    const hasExisting = targets.some(s => {
       const e = s.entries.find(e => e.eventId === selectedEventId);
       return e && e.group > 0;
     });
-    if (hasExisting && !confirm(`Re-distribute? This will overwrite existing ${groupLabel.toLowerCase()} assignments.`)) return;
+    if (hasExisting && !confirm(`Re-distribute${filterPeriod ? ` Period ${filterPeriod}` : ""}? This will overwrite existing ${groupLabel.toLowerCase()} assignments.`)) return;
     if (!event) return;
-    const updated = distributeStudents(assignedStudents, event, strategy, method, value, groupByPeriod);
+
+    const updated = distributeStudents(targets, event, strategy, method, value);
     const updatedStudents = state.students.map(s => {
       const u = updated.find(u => u.id === s.id);
       return u ?? s;
     });
     updateState({ students: updatedStudents });
     setDistributeOpen(false);
-    toast({ title: `Distributed into ${groupLabel.toLowerCase()}s` });
+    const periodNote = filterPeriod ? ` (Period ${filterPeriod})` : "";
+    toast({ title: `Distributed ${targets.length} athletes into ${groupLabel.toLowerCase()}s${periodNote}` });
   };
 
+  // ── Reassign ────────────────────────────────────────────────────────────────
   const handleReassign = () => {
     if (!reassignStudent || !event) return;
     const updatedStudents = state.students.map(s => {
@@ -144,6 +158,48 @@ export default function Heats() {
     updateState({ students: updatedStudents });
     setReassignOpen(false);
     toast({ title: `Moved to ${groupLabel} ${newGroup}` });
+  };
+
+  // ── Export CSV ──────────────────────────────────────────────────────────────
+  const handleExport = () => {
+    if (!event) return;
+    const periodLabel = filterPeriod ? `_period${filterPeriod}` : "";
+    const eventSlug = event.name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+    const date = new Date().toISOString().split("T")[0];
+    const filename = `${eventSlug}${periodLabel}_${groupLabel.toLowerCase()}s_${date}.csv`;
+
+    const headers = ["Student ID", "Name", "Grade", "Gender", "Class Period", "Event", groupLabel, "Lane"];
+    const data: string[][] = [];
+
+    for (const g of sortedGroups) {
+      const sorted = [...(groupMap[g] || [])].sort((a, b) => {
+        const al = a.entries.find(e => e.eventId === selectedEventId)?.lane ?? 999;
+        const bl = b.entries.find(e => e.eventId === selectedEventId)?.lane ?? 999;
+        return al - bl;
+      });
+      for (const student of sorted) {
+        const entry = student.entries.find(e => e.eventId === selectedEventId);
+        data.push([
+          student.id,
+          student.name,
+          student.grade,
+          student.gender,
+          student.period,
+          event.name,
+          String(g || ""),
+          String(entry?.lane || ""),
+        ]);
+      }
+    }
+
+    const csv = generateCSV(headers, data);
+    const blob = new Blob([csv], { type: "text/csv" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   if (state.events.length === 0) {
@@ -160,67 +216,133 @@ export default function Heats() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
         <div>
           <h1 className="text-3xl font-black tracking-tight uppercase">Heats & Flights</h1>
-          <p className="text-muted-foreground mt-1 text-lg">Organize athletes into groups</p>
+          <p className="text-muted-foreground mt-1 text-lg">
+            {visibleStudents.length} athlete{visibleStudents.length !== 1 ? "s" : ""}
+            {filterPeriod ? ` · Period ${filterPeriod}` : ""}
+          </p>
         </div>
-        <Button
-          onClick={() => setDistributeOpen(true)}
-          disabled={!event || assignedStudents.length === 0}
-          className="font-bold uppercase"
-          data-testid="button-auto-distribute"
-        >
-          <Shuffle className="mr-2 h-4 w-4" />
-          Auto-Distribute
-        </Button>
+        <div className="flex gap-2 w-full sm:w-auto">
+          <Button
+            variant="outline"
+            className="font-bold uppercase flex-1 sm:flex-none"
+            onClick={handleExport}
+            disabled={!event || visibleStudents.length === 0}
+            data-testid="button-export-heats"
+          >
+            <Download className="mr-2 h-4 w-4" />
+            Export CSV
+          </Button>
+          <Button
+            onClick={() => setDistributeOpen(true)}
+            disabled={!event || visibleStudents.length === 0}
+            className="font-bold uppercase flex-1 sm:flex-none"
+            data-testid="button-auto-distribute"
+          >
+            <Shuffle className="mr-2 h-4 w-4" />
+            Auto-Distribute
+          </Button>
+        </div>
       </div>
 
+      {/* Event tabs */}
       <div className="flex flex-wrap gap-2">
         {state.events.map(ev => (
           <button
             key={ev.id}
-            onClick={() => setSelectedEventId(ev.id)}
+            onClick={() => { setSelectedEventId(ev.id); setFilterPeriod(""); }}
             data-testid={`button-event-tab-${ev.id}`}
-            className={`px-4 py-2 rounded font-bold uppercase text-sm border transition-colors ${selectedEventId === ev.id ? "bg-primary text-primary-foreground border-primary" : "bg-card border-border text-muted-foreground hover:text-foreground"}`}
+            className={`px-4 py-2 rounded font-bold uppercase text-sm border transition-colors ${
+              selectedEventId === ev.id
+                ? "bg-primary text-primary-foreground border-primary"
+                : "bg-card border-border text-muted-foreground hover:text-foreground"
+            }`}
           >
             {ev.name}
           </button>
         ))}
       </div>
 
-      {event && (
-        <div className="text-sm text-muted-foreground font-mono">
-          {assignedStudents.length} athletes assigned — distributes into <strong className="text-foreground">{groupLabel}s</strong>
+      {/* Period filter tabs */}
+      {periods.length > 1 && (
+        <div className="flex flex-wrap gap-2 items-center" data-testid="period-filter-tabs">
+          <span className="text-xs font-bold uppercase text-muted-foreground shrink-0">Period:</span>
+          <button
+            onClick={() => setFilterPeriod("")}
+            className={`px-3 py-1.5 rounded text-xs font-bold uppercase border transition-colors ${
+              filterPeriod === ""
+                ? "bg-primary text-primary-foreground border-primary"
+                : "bg-card border-border text-muted-foreground hover:text-foreground"
+            }`}
+            data-testid="tab-period-all"
+          >
+            All ({assignedStudents.length})
+          </button>
+          {periods.map(p => {
+            const count = assignedStudents.filter(s => s.period === p).length;
+            return (
+              <button
+                key={p}
+                onClick={() => setFilterPeriod(p)}
+                className={`px-3 py-1.5 rounded text-xs font-bold uppercase border transition-colors ${
+                  filterPeriod === p
+                    ? "bg-primary text-primary-foreground border-primary"
+                    : "bg-card border-border text-muted-foreground hover:text-foreground"
+                }`}
+                data-testid={`tab-period-${p}`}
+              >
+                Per {p} ({count})
+              </button>
+            );
+          })}
         </div>
+      )}
+
+      {/* Distribute hint when no assignments yet */}
+      {event && visibleStudents.length > 0 && sortedGroups.every(g => g === 0) && (
+        <div className="py-6 text-center text-muted-foreground font-bold uppercase text-sm border border-dashed border-border rounded-xl">
+          No {groupLabel.toLowerCase()}s assigned yet — use Auto-Distribute to get started
+        </div>
+      )}
+
+      {event && visibleStudents.length === 0 && assignedStudents.length > 0 && (
+        <div className="py-8 text-center text-muted-foreground font-bold uppercase">No athletes in this period.</div>
       )}
 
       {assignedStudents.length === 0 && event && (
         <div className="py-12 text-center text-muted-foreground font-bold uppercase">No athletes assigned to this event yet.</div>
       )}
 
+      {/* Group cards */}
       {sortedGroups.length > 0 && event && sortedGroups.map(groupNum => (
         <div key={groupNum}>
-          <h2 className="text-lg font-black uppercase mb-3 text-primary">
-            {groupNum === 0 ? "Unassigned" : `${groupLabel} ${groupNum}`}
-          </h2>
+          <div className="flex items-center gap-3 mb-3">
+            <h2 className="text-lg font-black uppercase text-primary">
+              {groupNum === 0 ? "Unassigned" : `${groupLabel} ${groupNum}`}
+            </h2>
+            <div className="flex-1 border-t border-border/50" />
+            <span className="text-xs font-mono text-muted-foreground">{groupMap[groupNum]?.length ?? 0} athletes</span>
+          </div>
           <div className="space-y-2">
-            {groupMap[groupNum]
+            {(groupMap[groupNum] ?? [])
               .sort((a, b) => {
-                const ae = a.entries.find(e => e.eventId === selectedEventId)?.lane ?? 999;
-                const be = b.entries.find(e => e.eventId === selectedEventId)?.lane ?? 999;
-                return ae - be;
+                const al = a.entries.find(e => e.eventId === selectedEventId)?.lane ?? 999;
+                const bl = b.entries.find(e => e.eventId === selectedEventId)?.lane ?? 999;
+                return al - bl;
               })
               .map(student => {
                 const entry = student.entries.find(e => e.eventId === selectedEventId);
                 return (
                   <Card key={student.id} className="bg-card" data-testid={`card-heat-student-${student.id}`}>
                     <CardContent className="p-3 flex items-center gap-3">
-                      {entry?.lane && (
+                      {entry?.lane ? (
                         <div className="w-8 h-8 rounded bg-secondary flex items-center justify-center font-black text-sm text-primary shrink-0">
                           {entry.lane}
                         </div>
-                      )}
+                      ) : null}
                       <Avatar className="h-9 w-9 border border-border shrink-0">
                         <AvatarImage src={student.photo} />
                         <AvatarFallback className="bg-secondary text-primary font-bold text-xs">
@@ -230,7 +352,8 @@ export default function Heats() {
                       <div className="flex-1 min-w-0">
                         <div className="font-bold truncate">{student.name}</div>
                         <div className="text-xs font-mono text-muted-foreground">
-                          {student.id} | Gr {student.grade} | Per {student.period}
+                          {student.id} | Gr {student.grade}
+                          {!filterPeriod && <span> | Per {student.period}</span>}
                         </div>
                       </div>
                       {entry?.bestMark && (
@@ -253,12 +376,20 @@ export default function Heats() {
         </div>
       ))}
 
+      {/* Auto-distribute dialog */}
       <Dialog open={distributeOpen} onOpenChange={setDistributeOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle className="uppercase font-black">Auto-Distribute</DialogTitle>
+            <DialogTitle className="uppercase font-black">
+              Auto-Distribute{filterPeriod ? ` · Period ${filterPeriod}` : ""}
+            </DialogTitle>
           </DialogHeader>
           <div className="space-y-5 py-2">
+            {filterPeriod && (
+              <div className="text-sm text-muted-foreground bg-secondary/50 rounded-lg px-4 py-2 font-mono">
+                Distributing <strong className="text-foreground">{visibleStudents.length}</strong> athletes from Period {filterPeriod}
+              </div>
+            )}
             <div className="space-y-2">
               <Label className="uppercase text-xs font-bold text-muted-foreground">Seeding Strategy</Label>
               <div className="flex gap-2">
@@ -301,27 +432,18 @@ export default function Heats() {
               />
               <p className="text-xs text-muted-foreground">
                 {method === "maxSize"
-                  ? `${Math.ceil(assignedStudents.length / value)} ${groupLabel.toLowerCase()}(s) of up to ${value}`
-                  : `${value} ${groupLabel.toLowerCase()}(s) of ~${Math.ceil(assignedStudents.length / value)} each`}
+                  ? `→ ${Math.ceil(visibleStudents.length / value)} ${groupLabel.toLowerCase()}(s) of up to ${value}`
+                  : `→ ${value} ${groupLabel.toLowerCase()}(s) of ~${Math.ceil(visibleStudents.length / value)} each`}
               </p>
             </div>
-            <div className="flex items-center gap-3">
-              <input
-                type="checkbox"
-                id="groupByPeriod"
-                checked={groupByPeriod}
-                onChange={e => setGroupByPeriod(e.target.checked)}
-                className="h-4 w-4 accent-primary"
-              />
-              <label htmlFor="groupByPeriod" className="font-bold text-sm uppercase cursor-pointer">Keep same class period together</label>
-            </div>
             <Button onClick={handleDistribute} className="w-full font-bold uppercase h-12 text-base">
-              Distribute {assignedStudents.length} Athletes
+              Distribute {visibleStudents.length} Athletes
             </Button>
           </div>
         </DialogContent>
       </Dialog>
 
+      {/* Reassign dialog */}
       <Dialog open={reassignOpen} onOpenChange={setReassignOpen}>
         <DialogContent>
           <DialogHeader>
