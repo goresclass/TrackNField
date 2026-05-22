@@ -3,9 +3,8 @@ import { useAppState } from "@/lib/storage";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { Search, Plus, Trash2, Pencil, Badge as BadgeIcon } from "lucide-react";
+import { Search, Plus, Trash2, Pencil, Download } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { Badge } from "@/components/ui/badge";
 import {
   Dialog,
   DialogContent,
@@ -15,6 +14,7 @@ import {
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Student } from "@/types";
+import { generateCSV } from "@/lib/csv";
 
 const BLANK: Omit<Student, "entries"> = {
   id: "", name: "", grade: "", gender: "M", period: "", photo: undefined,
@@ -116,7 +116,7 @@ function StudentForm({
               }}
             />
             <p className="hidden text-xs text-destructive font-bold">
-              ⚠ Image couldn't load — the URL may be blocked by CORS or is invalid. Try a direct image link (ending in .jpg / .png).
+              ⚠ Image couldn't load — try a direct image link ending in .jpg or .png.
             </p>
           </div>
         )}
@@ -128,15 +128,22 @@ function StudentForm({
 export default function Students() {
   const { state, updateState } = useAppState();
   const [search, setSearch] = useState("");
+  const [activePeriod, setActivePeriod] = useState<string>("all");
   const [addOpen, setAddOpen] = useState(false);
   const [newStudent, setNewStudent] = useState<Omit<Student, "entries">>({ ...BLANK });
   const [editingStudent, setEditingStudent] = useState<Student | null>(null);
 
-  const filtered = state.students.filter(s =>
-    s.name.toLowerCase().includes(search.toLowerCase()) ||
-    s.id.toLowerCase().includes(search.toLowerCase()) ||
-    s.period.toLowerCase().includes(search.toLowerCase())
-  );
+  // All distinct periods sorted
+  const periods = Array.from(new Set(state.students.map(s => s.period).filter(Boolean))).sort();
+
+  const filtered = state.students.filter(s => {
+    const matchesPeriod = activePeriod === "all" || s.period === activePeriod;
+    const matchesSearch =
+      s.name.toLowerCase().includes(search.toLowerCase()) ||
+      s.id.toLowerCase().includes(search.toLowerCase()) ||
+      s.period.toLowerCase().includes(search.toLowerCase());
+    return matchesPeriod && matchesSearch;
+  });
 
   const handleAdd = () => {
     if (!newStudent.name.trim() || !newStudent.id.trim()) return;
@@ -152,11 +159,7 @@ export default function Students() {
   const handleEditSave = () => {
     if (!editingStudent || !editingStudent.name.trim()) return;
     updateState({
-      students: state.students.map(s =>
-        s.id === editingStudent.id
-          ? { ...editingStudent }
-          : s
-      ),
+      students: state.students.map(s => s.id === editingStudent.id ? { ...editingStudent } : s),
     });
     setEditingStudent(null);
   };
@@ -167,6 +170,35 @@ export default function Students() {
     }
   };
 
+  const handleExportCSV = () => {
+    const isPeriodFilter = activePeriod !== "all";
+    const periodLabel = isPeriodFilter ? `_period${activePeriod}` : "";
+    const date = new Date().toISOString().split("T")[0];
+    const filename = `roster${periodLabel}_${date}.csv`;
+
+    const headers = ["Student ID", "Name", "Grade", "Gender", "Class Period", "Events Assigned"];
+    const data = filtered.map(s => [
+      s.id,
+      s.name,
+      s.grade,
+      s.gender,
+      s.period,
+      s.entries.map(e => {
+        const ev = state.events.find(ev => ev.id === e.eventId);
+        return ev?.name ?? e.eventId;
+      }).join("; "),
+    ]);
+
+    const csv = generateCSV(headers, data);
+    const blob = new Blob([csv], { type: "text/csv" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   const entryCount = (s: Student) => s.entries.filter(e => e.bestMark || e.status).length;
 
   return (
@@ -174,26 +206,74 @@ export default function Students() {
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
           <h1 className="text-3xl font-black tracking-tight uppercase">Roster</h1>
-          <p className="text-muted-foreground mt-1 text-lg">{state.students.length} Students</p>
+          <p className="text-muted-foreground mt-1 text-lg">
+            {filtered.length} student{filtered.length !== 1 ? "s" : ""}
+            {activePeriod !== "all" ? ` · Period ${activePeriod}` : ` · All Periods`}
+          </p>
         </div>
-
-        <Dialog open={addOpen} onOpenChange={setAddOpen}>
-          <DialogTrigger asChild>
-            <Button className="w-full sm:w-auto font-bold uppercase" data-testid="button-add-student">
-              <Plus className="mr-2 h-4 w-4" /> Add Student
-            </Button>
-          </DialogTrigger>
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle className="uppercase font-black">Add Student</DialogTitle>
-            </DialogHeader>
-            <StudentForm value={newStudent} onChange={setNewStudent} />
-            <Button onClick={handleAdd} className="w-full font-bold uppercase mt-2" data-testid="button-save-new-student">
-              Save Student
-            </Button>
-          </DialogContent>
-        </Dialog>
+        <div className="flex gap-2 w-full sm:w-auto">
+          <Button
+            variant="outline"
+            className="font-bold uppercase flex-1 sm:flex-none"
+            onClick={handleExportCSV}
+            disabled={filtered.length === 0}
+            data-testid="button-export-roster"
+          >
+            <Download className="mr-2 h-4 w-4" />
+            Export CSV
+          </Button>
+          <Dialog open={addOpen} onOpenChange={setAddOpen}>
+            <DialogTrigger asChild>
+              <Button className="font-bold uppercase flex-1 sm:flex-none" data-testid="button-add-student">
+                <Plus className="mr-2 h-4 w-4" /> Add Student
+              </Button>
+            </DialogTrigger>
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle className="uppercase font-black">Add Student</DialogTitle>
+              </DialogHeader>
+              <StudentForm value={newStudent} onChange={setNewStudent} />
+              <Button onClick={handleAdd} className="w-full font-bold uppercase mt-2" data-testid="button-save-new-student">
+                Save Student
+              </Button>
+            </DialogContent>
+          </Dialog>
+        </div>
       </div>
+
+      {/* Period filter tabs */}
+      {periods.length > 0 && (
+        <div className="flex flex-wrap gap-2" data-testid="period-filter-tabs">
+          <button
+            onClick={() => setActivePeriod("all")}
+            className={`px-4 py-2 rounded font-bold uppercase text-sm border transition-colors ${
+              activePeriod === "all"
+                ? "bg-primary text-primary-foreground border-primary"
+                : "bg-card border-border text-muted-foreground hover:text-foreground"
+            }`}
+            data-testid="tab-period-all"
+          >
+            All ({state.students.length})
+          </button>
+          {periods.map(p => {
+            const count = state.students.filter(s => s.period === p).length;
+            return (
+              <button
+                key={p}
+                onClick={() => setActivePeriod(p)}
+                className={`px-4 py-2 rounded font-bold uppercase text-sm border transition-colors ${
+                  activePeriod === p
+                    ? "bg-primary text-primary-foreground border-primary"
+                    : "bg-card border-border text-muted-foreground hover:text-foreground"
+                }`}
+                data-testid={`tab-period-${p}`}
+              >
+                Period {p} ({count})
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       <div className="relative">
         <Search className="absolute left-3 top-3.5 h-4 w-4 text-muted-foreground" />
@@ -231,7 +311,9 @@ export default function Students() {
                   <span>#{student.id}</span>
                   {student.grade && <span>Gr {student.grade}</span>}
                   {student.gender && <span>{student.gender}</span>}
-                  {student.period && <span>Per {student.period}</span>}
+                  {student.period && (
+                    <span className="text-primary font-bold">Per {student.period}</span>
+                  )}
                 </div>
                 {entryCount(student) > 0 && (
                   <div className="mt-1.5 flex flex-wrap gap-1">
