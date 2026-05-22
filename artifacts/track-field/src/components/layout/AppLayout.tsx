@@ -16,7 +16,7 @@ const navItems = [
   { href: "/students", label: "Students", icon: Users },
   { href: "/events", label: "Events", icon: Activity },
   { href: "/assignments", label: "Assignments", icon: Layers },
-  { href: "/heats", label: "Heats & Flights", icon: ListOrdered },
+  { href: "/heats", label: "Heats", icon: ListOrdered },
   { href: "/results", label: "Results", icon: Trophy },
   { href: "/rankings", label: "Rankings", icon: Award },
   { href: "/import", label: "Import", icon: ImportIcon },

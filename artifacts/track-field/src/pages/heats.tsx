@@ -206,7 +206,7 @@ export default function Heats() {
     return (
       <div className="space-y-6">
         <div>
-          <h1 className="text-3xl font-black tracking-tight uppercase">Heats & Flights</h1>
+          <h1 className="text-3xl font-black tracking-tight uppercase">Heats</h1>
           <p className="text-muted-foreground mt-1 text-lg">Organize athletes into groups</p>
         </div>
         <div className="py-12 text-center text-muted-foreground font-bold uppercase">No events created yet.</div>
@@ -219,7 +219,7 @@ export default function Heats() {
       {/* Header */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
         <div>
-          <h1 className="text-3xl font-black tracking-tight uppercase">Heats & Flights</h1>
+          <h1 className="text-3xl font-black tracking-tight uppercase">Heats</h1>
           <p className="text-muted-foreground mt-1 text-lg">
             {visibleStudents.length} athlete{visibleStudents.length !== 1 ? "s" : ""}
             {filterPeriod ? ` · Period ${filterPeriod}` : ""}
