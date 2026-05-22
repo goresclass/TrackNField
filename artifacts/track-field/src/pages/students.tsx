@@ -3,7 +3,7 @@ import { useAppState } from "@/lib/storage";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { Search, Plus, Trash2, Pencil, Download } from "lucide-react";
+import { Search, Plus, Trash2, Pencil, Download, Star, Medal } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import {
   Dialog,
@@ -15,6 +15,7 @@ import {
 import { Label } from "@/components/ui/label";
 import { Student } from "@/types";
 import { generateCSV } from "@/lib/csv";
+import { parseMark, formatMark } from "@/lib/marks";
 
 const BLANK: Omit<Student, "entries"> = {
   id: "", name: "", grade: "", gender: "M", period: "", photo: undefined,
@@ -358,7 +359,7 @@ export default function Students() {
 
       {/* Edit Dialog */}
       <Dialog open={!!editingStudent} onOpenChange={open => { if (!open) setEditingStudent(null); }}>
-        <DialogContent>
+        <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="uppercase font-black">Edit Student</DialogTitle>
           </DialogHeader>
@@ -369,7 +370,88 @@ export default function Students() {
                 onChange={updated => setEditingStudent({ ...editingStudent, ...updated })}
                 idReadOnly
               />
-              <div className="mt-2 space-y-2">
+
+              {/* Event participation panel */}
+              {editingStudent.entries.length > 0 && (
+                <div className="mt-4">
+                  <div className="flex items-center gap-2 mb-3">
+                    <span className="text-xs font-black uppercase text-muted-foreground tracking-wide">
+                      Events ({editingStudent.entries.length})
+                    </span>
+                    <div className="flex-1 border-t border-border/50" />
+                  </div>
+                  <div className="space-y-2">
+                    {editingStudent.entries.map(entry => {
+                      const ev = state.events.find(ev => ev.id === entry.eventId);
+                      if (!ev) return null;
+
+                      const rawVal = entry.bestMark ? parseMark(entry.bestMark, ev) : null;
+                      const displayBest = rawVal !== null && entry.bestMark
+                        ? formatMark(rawVal, ev)
+                        : entry.bestMark;
+
+                      const groupLabel = ev.groupingType === "Heats" ? "H" : "F";
+
+                      return (
+                        <div
+                          key={entry.eventId}
+                          className={`rounded-lg border px-3 py-2.5 flex items-center gap-3 ${
+                            entry.finalist
+                              ? "border-primary/50 bg-primary/5"
+                              : "border-border bg-secondary/30"
+                          }`}
+                          data-testid={`event-entry-${entry.eventId}`}
+                        >
+                          {/* Event name + group */}
+                          <div className="flex-1 min-w-0">
+                            <div className="font-bold text-sm truncate">{ev.name}</div>
+                            <div className="text-xs font-mono text-muted-foreground mt-0.5">
+                              {ev.category}
+                              {entry.group > 0 && (
+                                <span className="ml-2">{groupLabel}{entry.group}{entry.lane ? ` · Lane ${entry.lane}` : ""}</span>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Status or mark */}
+                          <div className="shrink-0 text-right">
+                            {entry.status ? (
+                              <span className="px-2 py-0.5 rounded text-xs font-black uppercase bg-destructive/20 text-destructive border border-destructive/30">
+                                {entry.status}
+                              </span>
+                            ) : displayBest ? (
+                              <span className="font-black text-base font-mono text-primary">{displayBest}</span>
+                            ) : (
+                              <span className="text-xs text-muted-foreground font-mono">No mark</span>
+                            )}
+                          </div>
+
+                          {/* Finalist badge */}
+                          {entry.finalist && (
+                            <div className="shrink-0 flex items-center gap-1 px-2 py-1 rounded bg-primary text-primary-foreground text-xs font-black uppercase">
+                              <Medal size={11} />
+                              Finals
+                            </div>
+                          )}
+                          {!entry.finalist && (
+                            <div className="shrink-0 w-6 flex items-center justify-center">
+                              <Star size={13} className="text-muted-foreground/30" />
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {editingStudent.entries.length === 0 && (
+                <p className="text-xs text-muted-foreground font-bold uppercase text-center py-2 border border-dashed border-border rounded-lg mt-4">
+                  No events assigned yet
+                </p>
+              )}
+
+              <div className="mt-4 space-y-2">
                 <Button
                   onClick={handleEditSave}
                   className="w-full font-bold uppercase"
