@@ -186,7 +186,7 @@ export default function Students() {
       lastName(a.name).localeCompare(lastName(b.name), undefined, { sensitivity: "base" })
     );
 
-    const headers = ["Last Name", "First Name", "Student ID", "Grade", "Gender", "Class Period", "Events Assigned"];
+    const headers = ["Last Name", "First Name", "Student ID", "Grade", "Gender", "Class Period", "Photo URL", "Events Assigned"];
     const data = sorted.map(s => {
       const parts = s.name.trim().split(/\s+/);
       const last = parts.length > 1 ? parts[parts.length - 1] : s.name;
@@ -198,6 +198,7 @@ export default function Students() {
         s.grade,
         s.gender,
         s.period,
+        s.photoUrl ?? "",
         s.entries.map(e => {
           const ev = state.events.find(ev => ev.id === e.eventId);
           return ev?.name ?? e.eventId;
