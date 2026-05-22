@@ -15,7 +15,6 @@ import {
 import { Label } from "@/components/ui/label";
 import { Student } from "@/types";
 import { generateCSV } from "@/lib/csv";
-import { parseMark, formatMark } from "@/lib/marks";
 
 const BLANK: Omit<Student, "entries"> = {
   id: "", name: "", grade: "", gender: "M", period: "", photo: undefined,
@@ -385,11 +384,7 @@ export default function Students() {
                       const ev = state.events.find(ev => ev.id === entry.eventId);
                       if (!ev) return null;
 
-                      const rawVal = entry.bestMark ? parseMark(entry.bestMark, ev) : null;
-                      const displayBest = rawVal !== null && entry.bestMark
-                        ? formatMark(rawVal, ev)
-                        : entry.bestMark;
-
+                      const displayBest = entry.bestMark ?? null;
                       const groupLabel = ev.groupingType === "Heats" ? "H" : "F";
 
                       return (

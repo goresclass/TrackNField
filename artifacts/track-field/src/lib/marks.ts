@@ -59,21 +59,19 @@ export function parseFieldFeetInches(mark: string): number | null {
 }
 
 /**
- * Round to nearest half-inch and format as  15'04"  or  15'04.5"
+ * Format as  15'04"  or  15'04.5"  — no rounding, exact value preserved.
  * This format is safe in CSV — Excel won't auto-convert it to a date.
  */
 export function formatFieldFeetInches(feetDecimal: number): string {
   const totalInches = feetDecimal * 12;
-  // Round to nearest 0.5 inch
-  const roundedInches = Math.round(totalInches * 2) / 2;
+  const feet = Math.floor(totalInches / 12);
+  const inches = totalInches - feet * 12;
 
-  const feet = Math.floor(roundedInches / 12);
-  const inches = roundedInches % 12;
-
-  // Show ".5" only when needed
-  const inchesStr = inches % 1 === 0
-    ? inches.toFixed(0).padStart(2, "0")
-    : inches.toFixed(1).padStart(4, "0");
+  // Only show decimal portion if it's non-zero (up to 4 sig figs to avoid float noise)
+  const inchesRounded = parseFloat(inches.toFixed(4));
+  const inchesStr = inchesRounded % 1 === 0
+    ? inchesRounded.toFixed(0).padStart(2, "0")
+    : inchesRounded.toFixed(4).replace(/\.?0+$/, "").padStart(2, "0");
 
   return `${feet}'${inchesStr}"`;
 }
