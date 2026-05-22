@@ -500,10 +500,11 @@ export default function Import() {
               <Users size={14} /> Roster CSV
             </h3>
             <code className="text-xs font-mono block bg-secondary/50 p-3 rounded leading-relaxed text-foreground/80 whitespace-pre-wrap">
-              Student ID, Name, Grade, Gender, Class Period, Event, Heat, Flight
+              Student ID, Name, Grade, Gender,{"\n"}Class Period, Photo URL,{"\n"}Event, Heat, Flight
             </code>
             <ul className="mt-3 space-y-1 text-xs text-muted-foreground">
               <li>• Creates/updates student profiles</li>
+              <li>• Photo URL is optional (Google Drive direct link)</li>
               <li>• Auto-creates events from the Event column</li>
               <li>• One student per row; repeat rows for multiple events</li>
             </ul>
