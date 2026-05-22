@@ -91,6 +91,8 @@ export default function Heats() {
   const { toast } = useToast();
   const [selectedEventId, setSelectedEventId] = useState<string>(state.events[0]?.id ?? "");
   const [filterPeriod, setFilterPeriod] = useState<string>("");
+  const [filterGrade, setFilterGrade] = useState<string>("");
+  const [filterGender, setFilterGender] = useState<string>("");
   const [distributeOpen, setDistributeOpen] = useState(false);
   const [strategy, setStrategy] = useState<"random" | "seeded">("random");
   const [method, setMethod] = useState<"numGroups" | "maxSize">("maxSize");
@@ -106,12 +108,17 @@ export default function Heats() {
 
   // All distinct periods among assigned students
   const periods = Array.from(new Set(assignedStudents.map(s => s.period).filter(Boolean))).sort();
+  const grades = Array.from(new Set(assignedStudents.map(s => s.grade).filter(Boolean))).sort();
+  const genders = Array.from(new Set(assignedStudents.map(s => s.gender).filter(Boolean))).sort();
   const groupLabel = event?.groupingType === "Heats" ? "Heat" : "Flight";
 
-  // Students visible under current period filter
-  const visibleStudents = filterPeriod
-    ? assignedStudents.filter(s => s.period === filterPeriod)
-    : assignedStudents;
+  // Students visible under current filters
+  const visibleStudents = assignedStudents.filter(s => {
+    if (filterPeriod && s.period !== filterPeriod) return false;
+    if (filterGrade && s.grade !== filterGrade) return false;
+    if (filterGender && s.gender !== filterGender) return false;
+    return true;
+  });
 
   // Build group map from visible students
   const groupMap: Record<number, Student[]> = {};
@@ -125,16 +132,15 @@ export default function Heats() {
 
   // ── Distribute ──────────────────────────────────────────────────────────────
   const handleDistribute = () => {
-    // Distribute only the currently visible (period-filtered) students
-    const targets = filterPeriod
-      ? assignedStudents.filter(s => s.period === filterPeriod)
-      : assignedStudents;
+    // Distribute only the currently visible (filtered) students
+    const targets = visibleStudents;
 
     const hasExisting = targets.some(s => {
       const e = s.entries.find(e => e.eventId === selectedEventId);
       return e && e.group > 0;
     });
-    if (hasExisting && !confirm(`Re-distribute${filterPeriod ? ` Period ${filterPeriod}` : ""}? This will overwrite existing ${groupLabel.toLowerCase()} assignments.`)) return;
+    const activeFilters = [filterPeriod ? `Period ${filterPeriod}` : "", filterGrade ? `Grade ${filterGrade}` : "", filterGender || ""].filter(Boolean).join(", ");
+    if (hasExisting && !confirm(`Re-distribute${activeFilters ? ` (${activeFilters})` : ""}? This will overwrite existing ${groupLabel.toLowerCase()} assignments.`)) return;
     if (!event) return;
 
     const updated = distributeStudents(targets, event, strategy, method, value);
@@ -144,8 +150,7 @@ export default function Heats() {
     });
     updateState({ students: updatedStudents });
     setDistributeOpen(false);
-    const periodNote = filterPeriod ? ` (Period ${filterPeriod})` : "";
-    toast({ title: `Distributed ${targets.length} athletes into ${groupLabel.toLowerCase()}s${periodNote}` });
+    toast({ title: `Distributed ${targets.length} athletes into ${groupLabel.toLowerCase()}s${activeFilters ? ` (${activeFilters})` : ""}` });
   };
 
   // ── Reassign ────────────────────────────────────────────────────────────────
@@ -165,9 +170,11 @@ export default function Heats() {
   const handleExport = async () => {
     if (!event) return;
     const periodLabel = filterPeriod ? `_period${filterPeriod}` : "";
+    const gradeLabel = filterGrade ? `_grade${filterGrade}` : "";
+    const genderLabel = filterGender ? `_${filterGender.toLowerCase()}` : "";
     const eventSlug = event.name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
     const date = new Date().toISOString().split("T")[0];
-    const filename = `${eventSlug}${periodLabel}_${groupLabel.toLowerCase()}s_${date}.csv`;
+    const filename = `${eventSlug}${periodLabel}${gradeLabel}${genderLabel}_${groupLabel.toLowerCase()}s_${date}.csv`;
 
     const headers = ["Student ID", "Name", "Grade", "Gender", "Class Period", "Event", groupLabel, "Lane"];
     const data: string[][] = [];
@@ -217,7 +224,9 @@ export default function Heats() {
           <h1 className="text-3xl font-black tracking-tight uppercase">Heats</h1>
           <p className="text-muted-foreground mt-1 text-lg">
             {visibleStudents.length} athlete{visibleStudents.length !== 1 ? "s" : ""}
-            {filterPeriod ? ` · Period ${filterPeriod}` : ""}
+            {filterPeriod ? ` · Per ${filterPeriod}` : ""}
+            {filterGrade ? ` · Gr ${filterGrade}` : ""}
+            {filterGender ? ` · ${filterGender}` : ""}
           </p>
         </div>
         <div className="flex gap-2 w-full sm:w-auto">
@@ -248,7 +257,7 @@ export default function Heats() {
         {state.events.map(ev => (
           <button
             key={ev.id}
-            onClick={() => { setSelectedEventId(ev.id); setFilterPeriod(""); }}
+            onClick={() => { setSelectedEventId(ev.id); setFilterPeriod(""); setFilterGrade(""); setFilterGender(""); }}
             data-testid={`button-event-tab-${ev.id}`}
             className={`px-4 py-2 rounded font-bold uppercase text-sm border transition-colors ${
               selectedEventId === ev.id
@@ -260,6 +269,46 @@ export default function Heats() {
           </button>
         ))}
       </div>
+
+      {/* Grade & Gender dropdowns */}
+      {(grades.length > 1 || genders.length > 1) && (
+        <div className="flex flex-wrap gap-2 items-center">
+          {grades.length > 1 && (
+            <select
+              className="h-9 px-3 py-1 bg-card border border-border rounded-md font-bold text-xs uppercase"
+              value={filterGrade}
+              onChange={e => setFilterGrade(e.target.value)}
+              data-testid="select-filter-grade"
+            >
+              <option value="">All Grades</option>
+              {grades.map(g => (
+                <option key={g} value={g}>Grade {g}</option>
+              ))}
+            </select>
+          )}
+          {genders.length > 1 && (
+            <select
+              className="h-9 px-3 py-1 bg-card border border-border rounded-md font-bold text-xs uppercase"
+              value={filterGender}
+              onChange={e => setFilterGender(e.target.value)}
+              data-testid="select-filter-gender"
+            >
+              <option value="">All Genders</option>
+              {genders.map(g => (
+                <option key={g} value={g}>{g === "M" ? "Boys (M)" : g === "F" ? "Girls (F)" : g}</option>
+              ))}
+            </select>
+          )}
+          {(filterGrade || filterGender) && (
+            <button
+              onClick={() => { setFilterGrade(""); setFilterGender(""); }}
+              className="text-xs font-bold uppercase text-muted-foreground hover:text-foreground px-2 py-1 rounded border border-border/50 hover:border-border transition-colors"
+            >
+              Clear
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Period filter tabs */}
       {periods.length > 1 && (
