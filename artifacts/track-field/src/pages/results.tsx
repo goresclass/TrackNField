@@ -1,14 +1,16 @@
-import { useState, useRef } from "react";
+import { useState } from "react";
 import { useAppState } from "@/lib/storage";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { Save, RefreshCw } from "lucide-react";
+import { Save, Download } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
-import { computeBestMark, parseMark } from "@/lib/marks";
-import { Student, EventEntry, Event } from "@/types";
+import { computeBestMark, parseMark, formatMark } from "@/lib/marks";
+import { generateCSV } from "@/lib/csv";
+import { Student, Event } from "@/types";
+
+// ─── Per-student mark entry row ───────────────────────────────────────────────
 
 function StudentRow({ student, event, settings, onSave }: {
   student: Student;
@@ -24,24 +26,6 @@ function StudentRow({ student, event, settings, onSave }: {
   const [dirty, setDirty] = useState(false);
 
   const liveBest = computeBestMark(marks.filter(m => m.trim() !== ""), event);
-
-  const handleMarkChange = (idx: number, val: string) => {
-    const updated = [...marks];
-    updated[idx] = val;
-    setMarks(updated);
-    setDirty(true);
-  };
-
-  const handleStatusChange = (val: string) => {
-    setStatus(val);
-    setDirty(true);
-  };
-
-  const handleSave = () => {
-    onSave(student.id, marks, status || undefined);
-    setDirty(false);
-  };
-
   const unitHint = event.unit === "time" ? "12.45 or 1:03.20" : event.unit === "feet-inches" ? "15-04  or  15 4.5" : "4.52";
 
   return (
@@ -81,7 +65,12 @@ function StudentRow({ student, event, settings, onSave }: {
                 </label>
                 <Input
                   value={mark}
-                  onChange={e => handleMarkChange(i, e.target.value)}
+                  onChange={e => {
+                    const updated = [...marks];
+                    updated[i] = e.target.value;
+                    setMarks(updated);
+                    setDirty(true);
+                  }}
                   placeholder={unitHint}
                   className="font-mono h-11 text-base"
                   data-testid={`input-mark-${student.id}-${i}`}
@@ -95,7 +84,7 @@ function StudentRow({ student, event, settings, onSave }: {
           <select
             className="h-10 px-3 py-2 bg-background border border-input rounded-md font-bold text-sm flex-1"
             value={status}
-            onChange={e => handleStatusChange(e.target.value)}
+            onChange={e => { setStatus(e.target.value); setDirty(true); }}
             data-testid={`select-status-${student.id}`}
           >
             <option value="">No Status</option>
@@ -105,7 +94,7 @@ function StudentRow({ student, event, settings, onSave }: {
           </select>
           <Button
             size="sm"
-            onClick={handleSave}
+            onClick={() => { onSave(student.id, marks, status || undefined); setDirty(false); }}
             disabled={!dirty}
             className="font-bold uppercase px-5 h-10"
             data-testid={`button-save-marks-${student.id}`}
@@ -119,19 +108,25 @@ function StudentRow({ student, event, settings, onSave }: {
   );
 }
 
-function rankStudents(students: Student[], event: Event): Array<{ student: Student; rank: number; bestMark?: string }> {
-  const rows = students.map(student => {
-    const entry = student.entries.find(e => e.eventId === event.id);
-    return { student, entry };
+// ─── Ranking helpers ──────────────────────────────────────────────────────────
+
+function rankStudents(students: Student[], event: Event) {
+  const withMarks = students.filter(s => {
+    const e = s.entries.find(e => e.eventId === event.id);
+    return e?.bestMark && !e.status;
+  });
+  const withStatus = students.filter(s => {
+    const e = s.entries.find(e => e.eventId === event.id);
+    return !!e?.status;
+  });
+  const noData = students.filter(s => {
+    const e = s.entries.find(e => e.eventId === event.id);
+    return !e?.bestMark && !e?.status;
   });
 
-  const withMarks = rows.filter(r => r.entry?.bestMark && !r.entry.status);
-  const withStatus = rows.filter(r => r.entry?.status);
-  const noData = rows.filter(r => !r.entry?.bestMark && !r.entry?.status);
-
   withMarks.sort((a, b) => {
-    const av = parseMark(a.entry!.bestMark!, event);
-    const bv = parseMark(b.entry!.bestMark!, event);
+    const av = parseMark(a.entries.find(e => e.eventId === event.id)!.bestMark!, event);
+    const bv = parseMark(b.entries.find(e => e.eventId === event.id)!.bestMark!, event);
     if (av === null && bv === null) return 0;
     if (av === null) return 1;
     if (bv === null) return -1;
@@ -139,35 +134,52 @@ function rankStudents(students: Student[], event: Event): Array<{ student: Stude
   });
 
   return [
-    ...withMarks.map((r, i) => ({ student: r.student, rank: i + 1, bestMark: r.entry?.bestMark })),
-    ...noData.map(r => ({ student: r.student, rank: 0, bestMark: undefined })),
-    ...withStatus.map(r => ({ student: r.student, rank: 0, bestMark: undefined })),
+    ...withMarks.map((s, i) => ({ student: s, rank: i + 1 })),
+    ...noData.map(s => ({ student: s, rank: 0 })),
+    ...withStatus.map(s => ({ student: s, rank: 0 })),
   ];
 }
+
+function normaliseMark(raw: string | undefined, event: Event): string {
+  if (!raw) return "";
+  const val = parseMark(raw, event);
+  return val !== null ? formatMark(val, event) : raw;
+}
+
+// ─── Page ─────────────────────────────────────────────────────────────────────
 
 export default function Results() {
   const { state, updateState } = useAppState();
   const { toast } = useToast();
   const [selectedEventId, setSelectedEventId] = useState<string>(state.events[0]?.id ?? "");
+  const [filterPeriod, setFilterPeriod] = useState<string>("");
   const [filterGroup, setFilterGroup] = useState<string>("");
   const [showRanking, setShowRanking] = useState(false);
 
   const event = state.events.find(e => e.id === selectedEventId);
+
+  // All students assigned to this event
   const assignedStudents = event
     ? state.students.filter(s => s.entries.some(e => e.eventId === selectedEventId))
     : [];
 
-  const groups = Array.from(new Set(assignedStudents.map(s => {
-    const e = s.entries.find(e => e.eventId === selectedEventId);
-    return e?.group ?? 0;
-  }))).sort((a, b) => a - b);
+  // Distinct periods from assigned students
+  const periods = Array.from(new Set(assignedStudents.map(s => s.period).filter(Boolean))).sort();
 
-  const filteredStudents = filterGroup === ""
-    ? assignedStudents
-    : assignedStudents.filter(s => {
-        const e = s.entries.find(e => e.eventId === selectedEventId);
-        return String(e?.group ?? 0) === filterGroup;
-      });
+  // Distinct heats/flights
+  const groups = Array.from(new Set(
+    assignedStudents.map(s => s.entries.find(e => e.eventId === selectedEventId)?.group ?? 0)
+  )).sort((a, b) => a - b);
+
+  // Apply period + group filters
+  const filteredStudents = assignedStudents.filter(s => {
+    if (filterPeriod && s.period !== filterPeriod) return false;
+    if (filterGroup) {
+      const g = s.entries.find(e => e.eventId === selectedEventId)?.group ?? 0;
+      if (String(g) !== filterGroup) return false;
+    }
+    return true;
+  });
 
   const handleSave = (studentId: string, marks: string[], status: string | undefined) => {
     if (!event) return;
@@ -183,6 +195,46 @@ export default function Results() {
     });
     updateState({ students: updated });
     toast({ title: "Marks saved" });
+  };
+
+  const handleExport = () => {
+    if (!event) return;
+    const periodLabel = filterPeriod ? `_period${filterPeriod}` : "";
+    const eventSlug = event.name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+    const date = new Date().toISOString().split("T")[0];
+    const filename = `${eventSlug}${periodLabel}_results_${date}.csv`;
+
+    // Build attempt headers dynamically
+    const attemptHeaders = Array.from({ length: event.attemptsAllowed }, (_, i) => `Attempt ${i + 1}`);
+    const headers = ["Student ID", "Name", "Grade", "Gender", "Class Period", "Heat/Flight", ...attemptHeaders, "Best Mark", "Status"];
+
+    const ranked = rankStudents(filteredStudents, event);
+    const data = ranked.map(({ student, rank }) => {
+      const entry = student.entries.find(e => e.eventId === selectedEventId);
+      const attempts = Array.from({ length: event.attemptsAllowed }, (_, i) =>
+        normaliseMark(entry?.marks[i], event)
+      );
+      return [
+        student.id,
+        student.name,
+        student.grade,
+        student.gender,
+        student.period,
+        String(entry?.group || ""),
+        ...attempts,
+        normaliseMark(entry?.bestMark, event),
+        entry?.status ?? "",
+      ];
+    });
+
+    const csv = generateCSV(headers, data);
+    const blob = new Blob([csv], { type: "text/csv" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const ranked = event ? rankStudents(filteredStudents, event) : [];
@@ -201,37 +253,96 @@ export default function Results() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
         <div>
           <h1 className="text-3xl font-black tracking-tight uppercase">Results</h1>
-          <p className="text-muted-foreground mt-1 text-lg">Enter marks and scores</p>
+          <p className="text-muted-foreground mt-1 text-lg">
+            {filteredStudents.length} athlete{filteredStudents.length !== 1 ? "s" : ""}
+            {filterPeriod ? ` · Period ${filterPeriod}` : ""}
+          </p>
         </div>
-        <Button
-          variant="outline"
-          className="font-bold uppercase"
-          onClick={() => setShowRanking(!showRanking)}
-          data-testid="button-toggle-ranking"
-        >
-          {showRanking ? "Entry View" : "Ranking View"}
-        </Button>
+        <div className="flex gap-2 w-full sm:w-auto">
+          <Button
+            variant="outline"
+            className="font-bold uppercase flex-1 sm:flex-none"
+            onClick={handleExport}
+            disabled={!event || filteredStudents.length === 0}
+            data-testid="button-export-results"
+          >
+            <Download className="mr-2 h-4 w-4" />
+            Export CSV
+          </Button>
+          <Button
+            variant="outline"
+            className="font-bold uppercase flex-1 sm:flex-none"
+            onClick={() => setShowRanking(!showRanking)}
+            data-testid="button-toggle-ranking"
+          >
+            {showRanking ? "Entry View" : "Ranking View"}
+          </Button>
+        </div>
       </div>
 
+      {/* Event tabs */}
       <div className="flex flex-wrap gap-2">
         {state.events.map(ev => (
           <button
             key={ev.id}
-            onClick={() => { setSelectedEventId(ev.id); setFilterGroup(""); }}
+            onClick={() => { setSelectedEventId(ev.id); setFilterGroup(""); setFilterPeriod(""); }}
             data-testid={`button-event-tab-${ev.id}`}
-            className={`px-4 py-2 rounded font-bold uppercase text-sm border transition-colors ${selectedEventId === ev.id ? "bg-primary text-primary-foreground border-primary" : "bg-card border-border text-muted-foreground hover:text-foreground"}`}
+            className={`px-4 py-2 rounded font-bold uppercase text-sm border transition-colors ${
+              selectedEventId === ev.id
+                ? "bg-primary text-primary-foreground border-primary"
+                : "bg-card border-border text-muted-foreground hover:text-foreground"
+            }`}
           >
             {ev.name}
           </button>
         ))}
       </div>
 
+      {/* Period filter tabs — only shown when there are multiple periods */}
+      {periods.length > 1 && (
+        <div className="flex flex-wrap gap-2 items-center" data-testid="period-filter-tabs">
+          <span className="text-xs font-bold uppercase text-muted-foreground shrink-0">Period:</span>
+          <button
+            onClick={() => setFilterPeriod("")}
+            className={`px-3 py-1.5 rounded text-xs font-bold uppercase border transition-colors ${
+              filterPeriod === ""
+                ? "bg-primary text-primary-foreground border-primary"
+                : "bg-card border-border text-muted-foreground hover:text-foreground"
+            }`}
+            data-testid="tab-period-all"
+          >
+            All ({assignedStudents.length})
+          </button>
+          {periods.map(p => {
+            const count = assignedStudents.filter(s => s.period === p).length;
+            return (
+              <button
+                key={p}
+                onClick={() => setFilterPeriod(p)}
+                className={`px-3 py-1.5 rounded text-xs font-bold uppercase border transition-colors ${
+                  filterPeriod === p
+                    ? "bg-primary text-primary-foreground border-primary"
+                    : "bg-card border-border text-muted-foreground hover:text-foreground"
+                }`}
+                data-testid={`tab-period-${p}`}
+              >
+                Per {p} ({count})
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Heat/flight filter */}
       {event && groups.length > 1 && (
         <div className="flex flex-wrap gap-2 items-center">
-          <span className="text-xs font-bold uppercase text-muted-foreground">Filter:</span>
+          <span className="text-xs font-bold uppercase text-muted-foreground shrink-0">
+            {event.groupingType === "Heats" ? "Heat" : "Flight"}:
+          </span>
           <button
             onClick={() => setFilterGroup("")}
             className={`px-3 py-1.5 rounded text-xs font-bold uppercase border transition-colors ${filterGroup === "" ? "bg-primary text-primary-foreground border-primary" : "bg-card border-border text-muted-foreground"}`}
@@ -255,9 +366,14 @@ export default function Results() {
         <div className="py-12 text-center text-muted-foreground font-bold uppercase">No athletes assigned to this event.</div>
       )}
 
+      {event && filteredStudents.length === 0 && assignedStudents.length > 0 && (
+        <div className="py-8 text-center text-muted-foreground font-bold uppercase">No athletes match the current filter.</div>
+      )}
+
+      {/* Entry view */}
       {!showRanking && event && filteredStudents.map(student => (
         <StudentRow
-          key={student.id}
+          key={`${student.id}-${selectedEventId}`}
           student={student}
           event={event}
           settings={state.settings}
@@ -265,14 +381,21 @@ export default function Results() {
         />
       ))}
 
+      {/* Ranking view */}
       {showRanking && event && (
         <div className="space-y-2">
-          {ranked.map(({ student, rank, bestMark }) => {
+          {ranked.map(({ student, rank }) => {
             const entry = student.entries.find(e => e.eventId === selectedEventId);
+            const displayBest = normaliseMark(entry?.bestMark, event);
             return (
               <Card key={student.id} className="bg-card" data-testid={`card-rank-${student.id}`}>
                 <CardContent className="p-4 flex items-center gap-4">
-                  <div className={`w-10 h-10 rounded flex items-center justify-center font-black text-lg shrink-0 ${rank === 1 ? "bg-yellow-500/20 text-yellow-400" : rank === 2 ? "bg-zinc-400/20 text-zinc-300" : rank === 3 ? "bg-orange-600/20 text-orange-400" : "bg-secondary text-muted-foreground"}`}>
+                  <div className={`w-10 h-10 rounded flex items-center justify-center font-black text-lg shrink-0 ${
+                    rank === 1 ? "bg-yellow-500/20 text-yellow-400" :
+                    rank === 2 ? "bg-zinc-400/20 text-zinc-300" :
+                    rank === 3 ? "bg-orange-600/20 text-orange-400" :
+                    "bg-secondary text-muted-foreground"
+                  }`}>
                     {rank > 0 ? rank : "—"}
                   </div>
                   <Avatar className="h-9 w-9 border border-border shrink-0">
@@ -288,9 +411,11 @@ export default function Results() {
                     </div>
                   </div>
                   {entry?.status ? (
-                    <span className="px-2 py-1 rounded text-xs font-black uppercase bg-destructive/20 text-destructive border border-destructive/30">{entry.status}</span>
-                  ) : bestMark ? (
-                    <span className="font-black text-xl text-primary font-mono">{bestMark}</span>
+                    <span className="px-2 py-1 rounded text-xs font-black uppercase bg-destructive/20 text-destructive border border-destructive/30">
+                      {entry.status}
+                    </span>
+                  ) : displayBest ? (
+                    <span className="font-black text-xl text-primary font-mono">{displayBest}</span>
                   ) : (
                     <span className="text-muted-foreground text-sm font-mono">—</span>
                   )}
