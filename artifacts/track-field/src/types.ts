@@ -5,6 +5,7 @@ export type EventEntry = {
   marks: string[];
   bestMark?: string;
   status?: string;
+  finalist?: boolean;
 };
 
 export type Student = {

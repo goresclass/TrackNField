@@ -1,6 +1,6 @@
 import { Link, useLocation } from "wouter";
 import { ReactNode, useEffect } from "react";
-import { Users, Activity, Layers, ListOrdered, Trophy, Import as ImportIcon, Settings as SettingsIcon, LayoutDashboard, Menu, ChevronLeft, Award } from "lucide-react";
+import { Users, Activity, Layers, ListOrdered, Trophy, Import as ImportIcon, Settings as SettingsIcon, LayoutDashboard, Menu, ChevronLeft, Award, Medal } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
@@ -8,6 +8,7 @@ import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
 const quickLinks = [
   { href: "/heats", label: "Heats", icon: ListOrdered },
   { href: "/results", label: "Results", icon: Trophy },
+  { href: "/finals", label: "Finals", icon: Medal },
   { href: "/import", label: "Import", icon: ImportIcon },
 ];
 
@@ -19,6 +20,7 @@ const navItems = [
   { href: "/heats", label: "Heats", icon: ListOrdered },
   { href: "/results", label: "Results", icon: Trophy },
   { href: "/rankings", label: "Rankings", icon: Award },
+  { href: "/finals", label: "Finals", icon: Medal },
   { href: "/import", label: "Import", icon: ImportIcon },
   { href: "/settings", label: "Settings", icon: SettingsIcon },
 ];

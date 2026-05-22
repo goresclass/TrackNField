@@ -11,6 +11,7 @@ import Assignments from "@/pages/assignments";
 import Heats from "@/pages/heats";
 import Results from "@/pages/results";
 import Rankings from "@/pages/rankings";
+import Finals from "@/pages/finals";
 import Import from "@/pages/import";
 import Settings from "@/pages/settings";
 import { AppLayout } from "@/components/layout/AppLayout";
@@ -29,6 +30,7 @@ function Router() {
         <Route path="/heats" component={Heats} />
         <Route path="/results" component={Results} />
         <Route path="/rankings" component={Rankings} />
+        <Route path="/finals" component={Finals} />
         <Route path="/import" component={Import} />
         <Route path="/settings" component={Settings} />
         <Route component={NotFound} />
