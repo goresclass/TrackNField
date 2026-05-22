@@ -177,18 +177,33 @@ export default function Students() {
     const date = new Date().toISOString().split("T")[0];
     const filename = `roster${periodLabel}_${date}.csv`;
 
-    const headers = ["Student ID", "Name", "Grade", "Gender", "Class Period", "Events Assigned"];
-    const data = filtered.map(s => [
-      s.id,
-      s.name,
-      s.grade,
-      s.gender,
-      s.period,
-      s.entries.map(e => {
-        const ev = state.events.find(ev => ev.id === e.eventId);
-        return ev?.name ?? e.eventId;
-      }).join("; "),
-    ]);
+    const lastName = (name: string) => {
+      const parts = name.trim().split(/\s+/);
+      return parts.length > 1 ? parts[parts.length - 1] : name;
+    };
+
+    const sorted = [...filtered].sort((a, b) =>
+      lastName(a.name).localeCompare(lastName(b.name), undefined, { sensitivity: "base" })
+    );
+
+    const headers = ["Last Name", "First Name", "Student ID", "Grade", "Gender", "Class Period", "Events Assigned"];
+    const data = sorted.map(s => {
+      const parts = s.name.trim().split(/\s+/);
+      const last = parts.length > 1 ? parts[parts.length - 1] : s.name;
+      const first = parts.length > 1 ? parts.slice(0, -1).join(" ") : "";
+      return [
+        last,
+        first,
+        s.id,
+        s.grade,
+        s.gender,
+        s.period,
+        s.entries.map(e => {
+          const ev = state.events.find(ev => ev.id === e.eventId);
+          return ev?.name ?? e.eventId;
+        }).join("; "),
+      ];
+    });
 
     const csv = generateCSV(headers, data);
     await saveFile(filename, new Blob([csv], { type: "text/csv" }));
