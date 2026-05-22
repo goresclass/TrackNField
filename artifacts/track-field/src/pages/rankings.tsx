@@ -4,7 +4,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Download } from "lucide-react";
-import { parseMark } from "@/lib/marks";
+import { parseMark, formatMark } from "@/lib/marks";
 import { generateCSV } from "@/lib/csv";
 import { Student, Event } from "@/types";
 
@@ -13,9 +13,18 @@ interface RankRow {
   student: Student;
   eventName: string;
   eventId: string;
+  event: Event;
   group: number;
-  bestMark?: string;
+  bestMark?: string;   // raw stored value
   status?: string;
+}
+
+/** Re-parse and re-format a stored mark so it always uses the current display format. */
+function displayMark(rawMark: string | undefined, event: Event): string | undefined {
+  if (!rawMark) return undefined;
+  const val = parseMark(rawMark, event);
+  if (val === null) return rawMark; // fallback: show as-is
+  return formatMark(val, event);
 }
 
 export default function Rankings() {
@@ -69,15 +78,15 @@ export default function Rankings() {
 
     withMarks.forEach((s, i) => {
       const entry = s.entries.find(e => e.eventId === event.id)!;
-      allRows.push({ rank: i + 1, student: s, eventName: event.name, eventId: event.id, group: entry.group, bestMark: entry.bestMark, status: entry.status });
+      allRows.push({ rank: i + 1, student: s, eventName: event.name, eventId: event.id, event, group: entry.group, bestMark: entry.bestMark, status: entry.status });
     });
     noData.forEach(s => {
       const entry = s.entries.find(e => e.eventId === event.id)!;
-      allRows.push({ rank: 0, student: s, eventName: event.name, eventId: event.id, group: entry.group, bestMark: undefined, status: undefined });
+      allRows.push({ rank: 0, student: s, eventName: event.name, eventId: event.id, event, group: entry.group, bestMark: undefined, status: undefined });
     });
     withStatus.forEach(s => {
       const entry = s.entries.find(e => e.eventId === event.id)!;
-      allRows.push({ rank: 0, student: s, eventName: event.name, eventId: event.id, group: entry.group, bestMark: undefined, status: entry.status });
+      allRows.push({ rank: 0, student: s, eventName: event.name, eventId: event.id, event, group: entry.group, bestMark: undefined, status: entry.status });
     });
   }
 
@@ -98,7 +107,7 @@ export default function Rankings() {
       row.student.period,
       row.eventName,
       String(row.group || ""),
-      row.bestMark ?? "",
+      displayMark(row.bestMark, row.event) ?? "",
       row.rank > 0 ? String(row.rank) : "",
       row.status ?? "",
     ]);
@@ -208,7 +217,7 @@ export default function Rankings() {
                         {row.status}
                       </span>
                     ) : row.bestMark ? (
-                      <span className="font-black text-xl text-primary font-mono">{row.bestMark}</span>
+                      <span className="font-black text-xl text-primary font-mono">{displayMark(row.bestMark, row.event)}</span>
                     ) : (
                       <span className="text-muted-foreground text-sm font-mono">—</span>
                     )}
