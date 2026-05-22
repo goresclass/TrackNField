@@ -3,7 +3,7 @@ import { useAppState } from "@/lib/storage";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { Search, Plus, Trash2, Pencil, Download, Star, Medal } from "lucide-react";
+import { Search, Plus, Trash2, Pencil, Download, Star, Medal, ArrowUp, ArrowDown, ArrowUpDown } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import {
   Dialog,
@@ -133,6 +133,8 @@ export default function Students() {
   const [addOpen, setAddOpen] = useState(false);
   const [newStudent, setNewStudent] = useState<Omit<Student, "entries">>({ ...BLANK });
   const [editingStudent, setEditingStudent] = useState<Student | null>(null);
+  const [sortBy, setSortBy] = useState<"name" | "grade" | "gender">("name");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
 
   // All distinct periods sorted
   const periods = Array.from(new Set(state.students.map(s => s.period).filter(Boolean))).sort();
@@ -145,6 +147,29 @@ export default function Students() {
       s.period.toLowerCase().includes(search.toLowerCase());
     return matchesPeriod && matchesSearch;
   });
+
+  const lastName = (name: string) => {
+    const parts = name.trim().split(/\s+/);
+    return parts.length > 1 ? parts[parts.length - 1] : name;
+  };
+
+  const displayed = [...filtered].sort((a, b) => {
+    let cmp = 0;
+    if (sortBy === "name") cmp = lastName(a.name).localeCompare(lastName(b.name), undefined, { sensitivity: "base" });
+    else if (sortBy === "grade") cmp = (a.grade ?? "").localeCompare(b.grade ?? "", undefined, { numeric: true });
+    else if (sortBy === "gender") cmp = (a.gender ?? "").localeCompare(b.gender ?? "");
+    return sortDir === "asc" ? cmp : -cmp;
+  });
+
+  const handleSort = (col: "name" | "grade" | "gender") => {
+    if (sortBy === col) setSortDir(d => d === "asc" ? "desc" : "asc");
+    else { setSortBy(col); setSortDir("asc"); }
+  };
+
+  const SortIcon = ({ col }: { col: "name" | "grade" | "gender" }) => {
+    if (sortBy !== col) return <ArrowUpDown className="h-3 w-3 opacity-40" />;
+    return sortDir === "asc" ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />;
+  };
 
   const handleAdd = () => {
     if (!newStudent.name.trim() || !newStudent.id.trim()) return;
@@ -177,12 +202,7 @@ export default function Students() {
     const date = new Date().toISOString().split("T")[0];
     const filename = `roster${periodLabel}_${date}.csv`;
 
-    const lastName = (name: string) => {
-      const parts = name.trim().split(/\s+/);
-      return parts.length > 1 ? parts[parts.length - 1] : name;
-    };
-
-    const sorted = [...filtered].sort((a, b) =>
+    const sorted = [...displayed].sort((a, b) =>
       lastName(a.name).localeCompare(lastName(b.name), undefined, { sensitivity: "base" })
     );
 
@@ -227,7 +247,7 @@ export default function Students() {
             variant="outline"
             className="font-bold uppercase flex-1 sm:flex-none"
             onClick={handleExportCSV}
-            disabled={filtered.length === 0}
+            disabled={displayed.length === 0}
             data-testid="button-export-roster"
           >
             <Download className="mr-2 h-4 w-4" />
@@ -297,8 +317,28 @@ export default function Students() {
         />
       </div>
 
+      {/* Sort controls */}
+      <div className="flex items-center gap-2 flex-wrap">
+        <span className="text-xs font-bold uppercase text-muted-foreground shrink-0">Sort by:</span>
+        {(["name", "grade", "gender"] as const).map(col => (
+          <button
+            key={col}
+            onClick={() => handleSort(col)}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-bold uppercase border transition-colors ${
+              sortBy === col
+                ? "bg-primary text-primary-foreground border-primary"
+                : "bg-card border-border text-muted-foreground hover:text-foreground"
+            }`}
+            data-testid={`button-sort-${col}`}
+          >
+            {col === "name" ? "Last Name" : col.charAt(0).toUpperCase() + col.slice(1)}
+            <SortIcon col={col} />
+          </button>
+        ))}
+      </div>
+
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-        {filtered.map(student => (
+        {displayed.map(student => (
           <Card
             key={student.id}
             className="bg-card hover:border-primary/40 transition-colors cursor-pointer group"
@@ -360,7 +400,7 @@ export default function Students() {
             </CardContent>
           </Card>
         ))}
-        {filtered.length === 0 && (
+        {displayed.length === 0 && (
           <div className="col-span-full py-12 text-center text-muted-foreground font-bold uppercase">
             {search ? "No students match your search." : "No students added yet."}
           </div>
