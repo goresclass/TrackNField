@@ -4,7 +4,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
-import { Upload, CheckCircle, AlertCircle, X, Users, Trophy, Layers } from "lucide-react";
+import { Upload, CheckCircle, AlertCircle, X, Users, Trophy, Layers, ImagePlus } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -388,8 +388,11 @@ export default function Import() {
   const { state, updateState } = useAppState();
   const { toast } = useToast();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const photoInputRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
+  const [photoDragging, setPhotoDragging] = useState(false);
   const [summary, setSummary] = useState<ImportSummary | null>(null);
+  const [photoSummary, setPhotoSummary] = useState<{ matched: string[]; unmatched: string[] } | null>(null);
   const [manualOpen, setManualOpen] = useState(false);
   const [manualStudent, setManualStudent] = useState({
     id: "", name: "", grade: "", gender: "M", period: "", photo: "",
@@ -440,6 +443,61 @@ export default function Import() {
     setDragging(false);
     const file = e.dataTransfer.files[0];
     if (file) handleFile(file);
+  };
+
+  // ── Bulk photo upload ────────────────────────────────────────────────────────
+  const normalize = (s: string) =>
+    s.toLowerCase().replace(/[_\-\.]+/g, " ").replace(/\s+/g, " ").trim();
+
+  const handlePhotoFiles = (files: FileList | File[]) => {
+    const imageFiles = Array.from(files).filter(f => f.type.startsWith("image/"));
+    if (imageFiles.length === 0) {
+      toast({ title: "No image files found", variant: "destructive" });
+      return;
+    }
+
+    const matched: string[] = [];
+    const unmatched: string[] = [];
+    let processed = 0;
+    const updatedStudents = [...state.students];
+
+    const tryFinish = () => {
+      if (++processed < imageFiles.length) return;
+      updateState({ students: updatedStudents });
+      setPhotoSummary({ matched, unmatched });
+      toast({ title: `Photos: ${matched.length} matched, ${unmatched.length} unmatched` });
+    };
+
+    for (const file of imageFiles) {
+      const stem = normalize(file.name.replace(/\.[^/.]+$/, ""));
+      const idx = updatedStudents.findIndex(s =>
+        normalize(s.id) === stem || normalize(s.name) === stem
+      );
+
+      if (idx === -1) {
+        unmatched.push(file.name);
+        tryFinish();
+        continue;
+      }
+
+      const reader = new FileReader();
+      reader.onload = e => {
+        updatedStudents[idx] = { ...updatedStudents[idx], photo: e.target?.result as string };
+        matched.push(`${file.name} → ${updatedStudents[idx].name}`);
+        tryFinish();
+      };
+      reader.onerror = () => {
+        unmatched.push(file.name);
+        tryFinish();
+      };
+      reader.readAsDataURL(file);
+    }
+  };
+
+  const handlePhotoDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setPhotoDragging(false);
+    handlePhotoFiles(e.dataTransfer.files);
   };
 
   const handleManualAdd = () => {
@@ -545,6 +603,85 @@ export default function Import() {
           </CardContent>
         </Card>
       </div>
+
+      {/* Bulk photo upload */}
+      <div className="flex items-center gap-4">
+        <div className="flex-1 border-t border-border" />
+        <span className="text-xs font-bold uppercase text-muted-foreground">bulk photo upload</span>
+        <div className="flex-1 border-t border-border" />
+      </div>
+
+      <input
+        ref={photoInputRef}
+        type="file"
+        accept="image/*"
+        multiple
+        className="hidden"
+        onChange={e => { if (e.target.files?.length) handlePhotoFiles(e.target.files); e.target.value = ""; }}
+        data-testid="input-file-photos"
+      />
+
+      <div
+        className={`border-2 border-dashed rounded-xl p-8 text-center transition-colors cursor-pointer ${photoDragging ? "border-primary bg-primary/10" : "border-border hover:border-primary/50"}`}
+        onDragOver={e => { e.preventDefault(); setPhotoDragging(true); }}
+        onDragLeave={() => setPhotoDragging(false)}
+        onDrop={handlePhotoDrop}
+        onClick={() => photoInputRef.current?.click()}
+        data-testid="dropzone-photos"
+      >
+        <ImagePlus className="mx-auto h-10 w-10 text-muted-foreground mb-3" />
+        <p className="text-base font-bold uppercase mb-1">Drop student photos here</p>
+        <p className="text-muted-foreground text-sm">or click to browse — select multiple files</p>
+        <p className="text-muted-foreground text-xs mt-2">
+          Name each file after the student's <span className="font-bold text-foreground/70">ID</span> or <span className="font-bold text-foreground/70">Full Name</span>
+          <br />(e.g. <code className="font-mono">10045.jpg</code> or <code className="font-mono">Jane Doe.png</code>)
+        </p>
+      </div>
+
+      {/* Photo match summary */}
+      {photoSummary && (
+        <Card className="bg-card border-primary/30">
+          <CardContent className="p-5">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="font-black uppercase flex items-center gap-2">
+                <ImagePlus className="h-5 w-5 text-primary" />
+                Photo Upload Results
+              </h3>
+              <Button variant="ghost" size="icon" onClick={() => setPhotoSummary(null)}><X className="h-4 w-4" /></Button>
+            </div>
+            <div className="grid grid-cols-2 gap-4 mb-4">
+              <div className="text-center p-3 bg-secondary rounded-lg">
+                <div className="text-2xl font-black text-primary">{photoSummary.matched.length}</div>
+                <div className="text-xs font-bold uppercase text-muted-foreground">Matched</div>
+              </div>
+              <div className={`text-center p-3 rounded-lg ${photoSummary.unmatched.length > 0 ? "bg-destructive/10" : "bg-secondary"}`}>
+                <div className={`text-2xl font-black ${photoSummary.unmatched.length > 0 ? "text-destructive" : "text-primary"}`}>{photoSummary.unmatched.length}</div>
+                <div className="text-xs font-bold uppercase text-muted-foreground">Unmatched</div>
+              </div>
+            </div>
+            {photoSummary.matched.length > 0 && (
+              <div className="mb-3">
+                <h4 className="font-bold uppercase text-xs text-primary mb-2">Matched</h4>
+                <div className="space-y-1 max-h-32 overflow-y-auto">
+                  {photoSummary.matched.map((m, i) => (
+                    <div key={i} className="text-xs font-mono bg-primary/10 text-primary px-3 py-1.5 rounded">{m}</div>
+                  ))}
+                </div>
+              </div>
+            )}
+            {photoSummary.unmatched.length > 0 && (
+              <div>
+                <h4 className="font-bold uppercase text-xs text-destructive mb-2">No match found</h4>
+                <div className="space-y-1 max-h-32 overflow-y-auto">
+                  {photoSummary.unmatched.map((f, i) => (
+                    <div key={i} className="text-xs font-mono bg-destructive/10 text-destructive px-3 py-1.5 rounded">{f}</div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
 
       {/* Manual add */}
       <div className="flex items-center gap-4">
