@@ -6,6 +6,7 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Download } from "lucide-react";
 import { parseMark, formatMark } from "@/lib/marks";
 import { generateCSV } from "@/lib/csv";
+import { saveFile } from "@/lib/saveFile";
 import { Student, Event } from "@/types";
 
 interface RankRow {
@@ -90,7 +91,7 @@ export default function Rankings() {
     });
   }
 
-  const handleExport = () => {
+  const handleExport = async () => {
     const event = state.events.find(e => e.id === filterEventId);
     const eventSlug = event ? event.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") : "all-events";
     const gradeSlug = filterGrade ? `_grade${filterGrade}` : "";
@@ -113,13 +114,7 @@ export default function Rankings() {
     ]);
 
     const csv = generateCSV(headers, data);
-    const blob = new Blob([csv], { type: "text/csv" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = filename;
-    a.click();
-    URL.revokeObjectURL(url);
+    await saveFile(filename, new Blob([csv], { type: "text/csv" }));
   };
 
   return (

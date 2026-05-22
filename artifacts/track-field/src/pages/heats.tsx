@@ -15,6 +15,7 @@ import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { parseMark } from "@/lib/marks";
 import { generateCSV } from "@/lib/csv";
+import { saveFile } from "@/lib/saveFile";
 import { Event, Student } from "@/types";
 
 // ─── Distribution logic ───────────────────────────────────────────────────────
@@ -161,7 +162,7 @@ export default function Heats() {
   };
 
   // ── Export CSV ──────────────────────────────────────────────────────────────
-  const handleExport = () => {
+  const handleExport = async () => {
     if (!event) return;
     const periodLabel = filterPeriod ? `_period${filterPeriod}` : "";
     const eventSlug = event.name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
@@ -193,13 +194,7 @@ export default function Heats() {
     }
 
     const csv = generateCSV(headers, data);
-    const blob = new Blob([csv], { type: "text/csv" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = filename;
-    a.click();
-    URL.revokeObjectURL(url);
+    await saveFile(filename, new Blob([csv], { type: "text/csv" }));
   };
 
   if (state.events.length === 0) {

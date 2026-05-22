@@ -8,6 +8,7 @@ import { Download, Star, Zap, Users } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { parseMark, formatMark } from "@/lib/marks";
 import { generateCSV } from "@/lib/csv";
+import { saveFile } from "@/lib/saveFile";
 import { Student, Event } from "@/types";
 
 function displayMark(rawMark: string | undefined, event: Event): string {
@@ -112,7 +113,7 @@ export default function Finals() {
   };
 
   // ── Export finalists CSV ─────────────────────────────────────────────────
-  const handleExport = () => {
+  const handleExport = async () => {
     if (!event) return;
     const finalists = ranked.filter(({ student }) =>
       student.entries.find(e => e.eventId === selectedEventId)?.finalist
@@ -138,13 +139,7 @@ export default function Finals() {
     });
 
     const csv = generateCSV(headers, data);
-    const blob = new Blob([csv], { type: "text/csv" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = filename;
-    a.click();
-    URL.revokeObjectURL(url);
+    await saveFile(filename, new Blob([csv], { type: "text/csv" }));
   };
 
   if (state.events.length === 0) {

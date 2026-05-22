@@ -15,6 +15,7 @@ import {
 import { Label } from "@/components/ui/label";
 import { Student } from "@/types";
 import { generateCSV } from "@/lib/csv";
+import { saveFile } from "@/lib/saveFile";
 
 const BLANK: Omit<Student, "entries"> = {
   id: "", name: "", grade: "", gender: "M", period: "", photo: undefined,
@@ -170,7 +171,7 @@ export default function Students() {
     }
   };
 
-  const handleExportCSV = () => {
+  const handleExportCSV = async () => {
     const isPeriodFilter = activePeriod !== "all";
     const periodLabel = isPeriodFilter ? `_period${activePeriod}` : "";
     const date = new Date().toISOString().split("T")[0];
@@ -190,13 +191,7 @@ export default function Students() {
     ]);
 
     const csv = generateCSV(headers, data);
-    const blob = new Blob([csv], { type: "text/csv" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = filename;
-    a.click();
-    URL.revokeObjectURL(url);
+    await saveFile(filename, new Blob([csv], { type: "text/csv" }));
   };
 
   const entryCount = (s: Student) => s.entries.filter(e => e.bestMark || e.status).length;

@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Download, Upload, Plus, X, Save, RotateCcw } from "lucide-react";
+import { saveFile } from "@/lib/saveFile";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -50,17 +51,11 @@ export default function Settings() {
     toast({ title: "Status codes saved" });
   };
 
-  const handleBackup = () => {
+  const handleBackup = async () => {
     const date = new Date().toISOString().split("T")[0];
     const filename = `trackfield_backup_${date}.json`;
     const json = JSON.stringify(state, null, 2);
-    const blob = new Blob([json], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = filename;
-    a.click();
-    URL.revokeObjectURL(url);
+    await saveFile(filename, new Blob([json], { type: "application/json" }));
     toast({ title: `Backup saved: ${filename}` });
   };
 

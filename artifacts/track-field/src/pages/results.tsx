@@ -8,6 +8,7 @@ import { Save, Download } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { computeBestMark, parseMark, formatMark } from "@/lib/marks";
 import { generateCSV } from "@/lib/csv";
+import { saveFile } from "@/lib/saveFile";
 import { Student, Event } from "@/types";
 
 // ─── Per-student mark entry row ───────────────────────────────────────────────
@@ -197,7 +198,7 @@ export default function Results() {
     toast({ title: "Marks saved" });
   };
 
-  const handleExport = () => {
+  const handleExport = async () => {
     if (!event) return;
     const periodLabel = filterPeriod ? `_period${filterPeriod}` : "";
     const eventSlug = event.name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
@@ -229,13 +230,7 @@ export default function Results() {
     });
 
     const csv = generateCSV(headers, data);
-    const blob = new Blob([csv], { type: "text/csv" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = filename;
-    a.click();
-    URL.revokeObjectURL(url);
+    await saveFile(filename, new Blob([csv], { type: "text/csv" }));
   };
 
   const ranked = event ? rankStudents(filteredStudents, event) : [];
