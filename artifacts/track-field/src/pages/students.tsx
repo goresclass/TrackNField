@@ -98,6 +98,28 @@ function StudentForm({
           placeholder="https://..."
           data-testid="input-student-photo"
         />
+        {value.photo && (
+          <div className="flex items-center gap-3 pt-1">
+            <img
+              src={value.photo}
+              alt="preview"
+              crossOrigin="anonymous"
+              referrerPolicy="no-referrer"
+              className="h-14 w-14 rounded-full object-cover border-2 border-border"
+              onError={e => {
+                (e.target as HTMLImageElement).style.display = "none";
+                (e.target as HTMLImageElement).nextElementSibling?.classList.remove("hidden");
+              }}
+              onLoad={e => {
+                (e.target as HTMLImageElement).style.display = "";
+                (e.target as HTMLImageElement).nextElementSibling?.classList.add("hidden");
+              }}
+            />
+            <p className="hidden text-xs text-destructive font-bold">
+              ⚠ Image couldn't load — the URL may be blocked by CORS or is invalid. Try a direct image link (ending in .jpg / .png).
+            </p>
+          </div>
+        )}
       </div>
     </div>
   );
