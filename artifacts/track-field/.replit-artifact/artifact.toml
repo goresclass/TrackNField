@@ -1,0 +1,31 @@
+kind = "web"
+previewPath = "/"
+title = "Track & Field Event Tracker"
+version = "1.0.0"
+id = "artifacts/track-field"
+router = "path"
+
+[[integratedSkills]]
+name = "react-vite"
+version = "1.0.0"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 19870
+
+[services.development]
+run = "pnpm --filter @workspace/track-field run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/track-field", "run", "build" ]
+publicDir = "artifacts/track-field/dist/public"
+serve = "static"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "19870"
+BASE_PATH = "/"

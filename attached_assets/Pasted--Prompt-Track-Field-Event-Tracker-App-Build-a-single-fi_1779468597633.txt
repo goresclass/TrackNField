@@ -1,0 +1,139 @@
+# Prompt: Track & Field Event Tracker App
+
+Build a **single-file, browser-based Track & Field Event Tracker** for a middle school PE program. It must be one self-contained HTML file (HTML + CSS + JavaScript all inline), require **no build step and no server**, work fully **offline**, and be **mobile-friendly** (usable one-handed on a phone at a track meet). Persist all data automatically in `localStorage` so nothing is lost on refresh, and provide full file-based backup/restore (see below). Use a clean, high-contrast **athletic theme** (dark background, bold accent color) that's readable in sunlight.
+
+If a single HTML file gets unwieldy, a self-contained React single-page app is an acceptable alternative — but it must still deploy as a static site with no backend.
+
+---
+
+## 1. Purpose
+
+This app helps a PE teacher run a track & field unit/meet: importing student rosters, assigning students to the events they signed up for, organizing them into heats/flights, recording their marks across multiple events, ranking results, and exporting everything for grading or records.
+
+---
+
+## 2. Data Model
+
+**Student**
+- Student ID (unique key)
+- Photo (URL string, or uploaded image stored as base64)
+- Name
+- Grade
+- Gender
+- Class Period
+- One or more **Event Entries** (a student can be signed up for multiple events)
+
+**Event**
+- Name (e.g., "100m Dash", "Long Jump", "Shot Put", "4x100 Relay")
+- Category: **Track** or **Field**
+- Grouping type follows the standard track & field convention: **Track events run in Heats; Field events group athletes into Flights.** Set this automatically from the event's category.
+- Scoring direction: for Track, **lower time is better**; for Field, **higher mark is better** — auto-set by category but overridable
+- Unit: seconds (mm:ss.ss) for track, feet-inches or meters for field — configurable per event
+- Number of attempts allowed (e.g., 3 attempts for field events, 1 for most track events)
+
+**Event Entry** (links a student to an event)
+- Heat # and/or Flight #
+- Recorded marks (one per attempt) and the computed **best mark**
+- Optional **status code** in place of a mark: e.g., `DNS` (did not start), `DNF` (did not finish), `DQ` (disqualified), `SCR` (scratch), `ABS` (absent), `NM` (no mark). Let me edit this list of codes in a settings area. Students with a status code should sort to the bottom of results and be clearly badged.
+
+---
+
+## 3. CSV Import
+
+Let me drag-and-drop or browse to upload a `.csv`. Expected columns (case-insensitive, flexible order, ignore extra columns):
+
+`Student ID, Photo, Name, Grade, Gender, Class Period, Event, Heat, Flight`
+
+Behavior:
+- Each row places that student into the named event, with the heat/flight numbers if provided.
+- A student appearing in multiple rows (same ID, different events) is **one student** signed up for **multiple events** — merge, don't duplicate.
+- If an event named in the CSV doesn't exist yet, create it automatically (guess Track vs Field from a small built-in keyword list — sprint/dash/relay/hurdles/run/mile → Track; jump/throw/shot/discus/vault → Field — but let me correct it).
+- The Photo column holds a URL; show a preview and let me swap it for an uploaded image later.
+- Show an import summary (rows read, students added, students updated, events created, rows skipped with reasons) and never silently drop data.
+
+Also support **manual entry**: add a student by hand and assign them to events without any CSV.
+
+---
+
+## 4. Event Management
+
+- Add, edit, and remove events at any time.
+- Editing covers name, category, grouping type, scoring direction, unit, and number of attempts.
+- Removing an event warns me if students are assigned, and removing it just unassigns those students (keeps the students).
+
+---
+
+## 5. Student Assignment
+
+- Assign or unassign any student to/from any event manually (multi-select friendly).
+- A roster view of all students with search and filters (by grade, gender, class period) so I can quickly find and assign people.
+- Clearly show which events each student is entered in.
+
+---
+
+## 6. Auto-Distribute into Heats / Flights
+
+For any event, let me auto-distribute its assigned students into the appropriate groups — **Heats for Track events, Flights for Field events**:
+- I specify either a **number of groups** OR a **max group size** (e.g., 8 lanes per heat) and the app computes the rest, balancing group sizes as evenly as possible.
+- Seeding options:
+  - **Random**
+  - **Seeded by best mark** (fastest/best together, "snake" distribute across groups so each group is balanced)
+  - Optionally keep groups **within the same class period or grade** when possible (toggle).
+- After auto-distributing, let me **manually drag or reassign** any student between heats/flights, and renumber lanes/positions within a group.
+- Auto-distributing again should warn before overwriting existing manual assignments.
+
+---
+
+## 7. Score / Mark Entry
+
+- For each event, a results-entry screen lists every entered student (filterable by heat/flight) with their photo, name, ID.
+- Enter a mark per attempt (respecting the event's unit and attempt count) or pick a status code.
+- App computes and displays the **best mark** automatically and live-updates the ranking.
+- Track times accept `mm:ss.ss` or plain seconds; field marks accept feet-inches (e.g., `15-04`) or meters — be tolerant of input formats and normalize them.
+
+---
+
+## 8. Sorting & Filtering
+
+Every results/roster view must be sortable and filterable by:
+- **Gender**
+- **Grade**
+- **Class Period**
+- **Event**
+- **Best score** (respecting scoring direction — lower is better for track, higher for field)
+- **Overall** (overall rank within the current view)
+
+Combinations should work (e.g., "Long Jump → 7th grade → girls → ranked by best mark"). Show rank/place numbers in the sorted view. Status-coded entries sort last regardless of sort.
+
+---
+
+## 9. CSV Export
+
+- From **any** sorted/filtered view, export exactly that view to a `.csv` with the visible columns (including Student ID, Name, Grade, Gender, Class Period, Event, Heat/Flight, Best Mark, Place/Rank, Status).
+- Filename should be descriptive and include the event/sort and date, e.g., `long-jump_grade7_girls_2026-05-22.csv`.
+- Exported numbers should be clean and spreadsheet-friendly (no stray formatting).
+
+---
+
+## 10. Backup & Restore (critical)
+
+- A **Backup** button exports the **entire app state** — all students (including base64 photos), events, assignments, heats/flights, marks, status codes, and settings — to a single downloadable `.json` file.
+- A **Restore** button imports that `.json` file and fully rebuilds the app state, with a confirm dialog warning that it will replace current data.
+- This must be reliable enough to recover completely after a browser reset, cache clear, or crash. Round-trip (backup → restore) must reproduce the exact same state.
+- Keep `localStorage` autosave working in parallel so day-to-day use needs no manual saving.
+
+---
+
+## 11. UX & Robustness Details
+
+- Mobile-first layout; large tap targets; works in portrait on a phone.
+- Handle messy data gracefully (blank cells, odd casing, duplicate IDs, unexpected status text) without crashing — surface warnings instead.
+- Confirm before any destructive action (delete event, remove student, restore, re-distribute).
+- Show student photos as small thumbnails throughout, with a graceful fallback (initials avatar) when a photo URL is missing or broken.
+- No external dependencies that require a network at runtime — it must work offline once loaded.
+
+---
+
+## 12. Deliverable
+
+A single working HTML file I can open directly in a browser or host as a static site (I deploy to GitHub Pages / Replit). Include brief in-app help text explaining CSV format and the backup/restore flow. Build the whole thing, then tell me how to use it.
