@@ -206,10 +206,10 @@ export default function Results() {
 
     // Build attempt headers dynamically
     const attemptHeaders = Array.from({ length: event.attemptsAllowed }, (_, i) => `Attempt ${i + 1}`);
-    const headers = ["Student ID", "Name", "Grade", "Gender", "Class Period", "Heat/Flight", ...attemptHeaders, "Best Mark", "Status"];
+    const headers = ["Student ID", "Name", "Grade", "Gender", "Class Period", "Event", "Heat/Flight", ...attemptHeaders, "Best Mark", "Status"];
 
     const ranked = rankStudents(filteredStudents, event);
-    const data = ranked.map(({ student, rank }) => {
+    const data = ranked.map(({ student }) => {
       const entry = student.entries.find(e => e.eventId === selectedEventId);
       const attempts = Array.from({ length: event.attemptsAllowed }, (_, i) =>
         normaliseMark(entry?.marks[i], event)
@@ -220,6 +220,7 @@ export default function Results() {
         student.grade,
         student.gender,
         student.period,
+        event.name,
         String(entry?.group || ""),
         ...attempts,
         normaliseMark(entry?.bestMark, event),

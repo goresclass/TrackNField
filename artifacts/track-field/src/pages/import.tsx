@@ -4,7 +4,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
-import { Upload, FileText, CheckCircle, AlertCircle, X } from "lucide-react";
+import { Upload, CheckCircle, AlertCircle, X, Users, Trophy } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -13,15 +13,10 @@ import {
 } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import { parseCSVRow } from "@/lib/csv";
+import { computeBestMark } from "@/lib/marks";
 import { Student, Event } from "@/types";
 
-interface ImportSummary {
-  totalRows: number;
-  studentsAdded: number;
-  studentsUpdated: number;
-  eventsCreated: number;
-  skipped: Array<{ row: number; reason: string }>;
-}
+// ─── Shared helpers ───────────────────────────────────────────────────────────
 
 function detectCategory(name: string): "Track" | "Field" {
   const n = name.toLowerCase();
@@ -34,6 +29,255 @@ function generateEventId(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "") || `event-${Date.now()}`;
 }
 
+// ─── Summary types ────────────────────────────────────────────────────────────
+
+interface RosterSummary {
+  kind: "roster";
+  totalRows: number;
+  studentsAdded: number;
+  studentsUpdated: number;
+  eventsCreated: number;
+  skipped: Array<{ row: number; reason: string }>;
+}
+
+interface ResultsSummary {
+  kind: "results";
+  totalRows: number;
+  marksUpdated: number;
+  studentsNotFound: number;
+  eventsNotFound: number;
+  skipped: Array<{ row: number; reason: string }>;
+}
+
+type ImportSummary = RosterSummary | ResultsSummary;
+
+// ─── Results CSV importer ─────────────────────────────────────────────────────
+// Detects headers: Student ID + Event + at least one "Attempt N" column.
+
+function isResultsCSV(headers: string[]): boolean {
+  const hasAttempt = headers.some(h => /^attempt\s*\d+$/.test(h));
+  const hasEvent = headers.includes("event");
+  const hasId = headers.some(h => ["student id", "studentid", "id", "student_id"].includes(h));
+  return hasAttempt && (hasEvent || hasId);
+}
+
+function processResultsCSV(
+  lines: string[],
+  headers: string[],
+  students: Student[],
+  events: Event[]
+): { updatedStudents: Student[]; summary: ResultsSummary } {
+  const getCol = (row: string[], names: string[]) => {
+    for (const name of names) {
+      const idx = headers.indexOf(name);
+      if (idx >= 0) return row[idx]?.trim() ?? "";
+    }
+    return "";
+  };
+
+  // Find all attempt column indices in order
+  const attemptIndices: number[] = [];
+  for (let i = 1; i <= 20; i++) {
+    const idx = headers.indexOf(`attempt ${i}`);
+    if (idx >= 0) attemptIndices.push(idx);
+  }
+
+  const summary: ResultsSummary = {
+    kind: "results",
+    totalRows: lines.length - 1,
+    marksUpdated: 0,
+    studentsNotFound: 0,
+    eventsNotFound: 0,
+    skipped: [],
+  };
+
+  // Deep-clone students
+  const updatedStudents: Student[] = students.map(s => ({
+    ...s,
+    entries: s.entries.map(e => ({ ...e, marks: [...e.marks] })),
+  }));
+
+  for (let i = 1; i < lines.length; i++) {
+    const row = parseCSVRow(lines[i]);
+    if (row.every(c => c === "")) continue;
+
+    const studentId = getCol(row, ["student id", "studentid", "id", "student_id"]);
+    const eventName = getCol(row, ["event"]);
+    const statusVal = getCol(row, ["status"]);
+    const heatFlight = getCol(row, ["heat/flight", "heat", "flight"]);
+
+    if (!studentId) {
+      summary.skipped.push({ row: i + 1, reason: "Missing Student ID" });
+      continue;
+    }
+
+    const studentIdx = updatedStudents.findIndex(s => s.id === studentId);
+    if (studentIdx === -1) {
+      summary.studentsNotFound++;
+      summary.skipped.push({ row: i + 1, reason: `Student ID "${studentId}" not found in roster` });
+      continue;
+    }
+
+    // Match event — by name if column present, otherwise by existing single entry
+    let event: Event | undefined;
+    if (eventName) {
+      const evId = generateEventId(eventName);
+      event = events.find(e => e.id === evId || e.name.toLowerCase() === eventName.toLowerCase());
+    }
+    if (!event && events.length === 1) {
+      event = events[0]; // unambiguous
+    }
+    if (!event) {
+      summary.eventsNotFound++;
+      summary.skipped.push({ row: i + 1, reason: eventName ? `Event "${eventName}" not found` : "No Event column and multiple events exist" });
+      continue;
+    }
+
+    // Read attempt values from the row
+    const marks = attemptIndices.map(idx => row[idx]?.trim() ?? "");
+
+    // Ensure student has an entry for this event
+    const student = updatedStudents[studentIdx];
+    let entryIdx = student.entries.findIndex(e => e.eventId === event!.id);
+    if (entryIdx === -1) {
+      student.entries.push({ eventId: event.id, group: parseInt(heatFlight) || 0, marks: [] });
+      entryIdx = student.entries.length - 1;
+    }
+
+    const entry = student.entries[entryIdx];
+
+    // Update group if provided
+    if (heatFlight) {
+      const g = parseInt(heatFlight);
+      if (!isNaN(g) && g > 0) entry.group = g;
+    }
+
+    // Write marks (skip blanks but preserve positions)
+    const hasAnyMark = marks.some(m => m !== "");
+    if (hasAnyMark) {
+      entry.marks = marks;
+      const validMarks = marks.filter(m => m !== "");
+      entry.bestMark = statusVal ? undefined : computeBestMark(validMarks, event);
+    }
+
+    // Write status
+    if (statusVal) {
+      entry.status = statusVal;
+      entry.bestMark = undefined;
+    } else if (hasAnyMark) {
+      entry.status = undefined;
+    }
+
+    summary.marksUpdated++;
+  }
+
+  return { updatedStudents, summary };
+}
+
+// ─── Roster CSV importer ──────────────────────────────────────────────────────
+
+function processRosterCSV(
+  lines: string[],
+  headers: string[],
+  students: Student[],
+  events: Event[]
+): { updatedStudents: Student[]; updatedEvents: Event[]; summary: RosterSummary } {
+  const getCol = (row: string[], names: string[]) => {
+    for (const name of names) {
+      const idx = headers.indexOf(name);
+      if (idx >= 0) return row[idx]?.trim() ?? "";
+    }
+    return "";
+  };
+
+  const newStudents: Record<string, Student> = Object.fromEntries(
+    students.map(s => [s.id, { ...s, entries: [...s.entries] }])
+  );
+  const newEvents: Record<string, Event> = Object.fromEntries(
+    events.map(e => [e.id, { ...e }])
+  );
+
+  const summary: RosterSummary = {
+    kind: "roster",
+    totalRows: lines.length - 1,
+    studentsAdded: 0,
+    studentsUpdated: 0,
+    eventsCreated: 0,
+    skipped: [],
+  };
+  const seenAdded = new Set<string>();
+  const seenUpdated = new Set<string>();
+
+  for (let i = 1; i < lines.length; i++) {
+    const row = parseCSVRow(lines[i]);
+    if (row.every(c => c === "")) continue;
+
+    const id = getCol(row, ["student id", "studentid", "id", "student_id"]);
+    const name = getCol(row, ["name", "student name", "full name"]);
+    const grade = getCol(row, ["grade"]);
+    const gender = getCol(row, ["gender", "sex"]);
+    const period = getCol(row, ["class period", "period", "class"]);
+    const photo = getCol(row, ["photo", "image", "photo url"]);
+    const eventName = getCol(row, ["event"]);
+    const heat = getCol(row, ["heat"]);
+    const flight = getCol(row, ["flight"]);
+
+    if (!id && !name) {
+      summary.skipped.push({ row: i + 1, reason: "Missing both Student ID and Name" });
+      continue;
+    }
+
+    const studentId = id || name.replace(/\s+/g, "-").toLowerCase();
+
+    if (!newStudents[studentId]) {
+      newStudents[studentId] = {
+        id: studentId, name: name || studentId,
+        grade: grade || "", gender: gender ? gender.toUpperCase()[0] : "",
+        period: period || "", photo: photo || undefined, entries: [],
+      };
+      seenAdded.add(studentId);
+    } else if (!seenAdded.has(studentId)) {
+      const s = newStudents[studentId];
+      newStudents[studentId] = {
+        ...s,
+        name: name || s.name, grade: grade || s.grade,
+        gender: gender ? gender.toUpperCase()[0] : s.gender,
+        period: period || s.period, photo: photo || s.photo,
+      };
+      seenUpdated.add(studentId);
+    }
+
+    if (eventName) {
+      const evId = generateEventId(eventName);
+      if (!newEvents[evId]) {
+        const cat = detectCategory(eventName);
+        newEvents[evId] = {
+          id: evId, name: eventName, category: cat,
+          groupingType: cat === "Track" ? "Heats" : "Flights",
+          scoringDirection: cat === "Track" ? "lower" : "higher",
+          unit: cat === "Track" ? "time" : "feet-inches",
+          attemptsAllowed: cat === "Track" ? 1 : 3,
+        };
+        summary.eventsCreated++;
+      }
+      const groupNum = parseInt(heat || flight || "0") || 0;
+      const existingEntry = newStudents[studentId].entries.find(e => e.eventId === evId);
+      if (!existingEntry) {
+        newStudents[studentId].entries.push({ eventId: evId, group: groupNum, marks: [] });
+      } else if (groupNum > 0) {
+        existingEntry.group = groupNum;
+      }
+    }
+  }
+
+  summary.studentsAdded = seenAdded.size;
+  summary.studentsUpdated = seenUpdated.size;
+
+  return { updatedStudents: Object.values(newStudents), updatedEvents: Object.values(newEvents), summary };
+}
+
+// ─── Page ─────────────────────────────────────────────────────────────────────
+
 export default function Import() {
   const { state, updateState } = useAppState();
   const { toast } = useToast();
@@ -42,7 +286,7 @@ export default function Import() {
   const [summary, setSummary] = useState<ImportSummary | null>(null);
   const [manualOpen, setManualOpen] = useState(false);
   const [manualStudent, setManualStudent] = useState({
-    id: "", name: "", grade: "", gender: "M", period: "", photo: ""
+    id: "", name: "", grade: "", gender: "M", period: "", photo: "",
   });
 
   const processCSV = (text: string) => {
@@ -53,105 +297,20 @@ export default function Import() {
     }
 
     const headers = parseCSVRow(lines[0]).map(h => h.trim().toLowerCase());
-    const getCol = (row: string[], names: string[]) => {
-      for (const name of names) {
-        const idx = headers.indexOf(name);
-        if (idx >= 0) return row[idx]?.trim() ?? "";
-      }
-      return "";
-    };
 
-    const newStudents = { ...Object.fromEntries(state.students.map(s => [s.id, { ...s, entries: [...s.entries] }])) };
-    const newEvents = { ...Object.fromEntries(state.events.map(e => [e.id, { ...e }])) };
-
-    const summary: ImportSummary = { totalRows: lines.length - 1, studentsAdded: 0, studentsUpdated: 0, eventsCreated: 0, skipped: [] };
-    const seenIds = new Set(Object.keys(newStudents));
-    const seenStudentsUpdated = new Set<string>();
-    const seenStudentsAdded = new Set<string>();
-
-    for (let i = 1; i < lines.length; i++) {
-      const row = parseCSVRow(lines[i]);
-      if (row.every(c => c === "")) continue;
-
-      const id = getCol(row, ["student id", "studentid", "id", "student_id"]);
-      const name = getCol(row, ["name", "student name", "full name"]);
-      const grade = getCol(row, ["grade"]);
-      const gender = getCol(row, ["gender", "sex"]);
-      const period = getCol(row, ["class period", "period", "class"]);
-      const photo = getCol(row, ["photo", "image", "photo url"]);
-      const eventName = getCol(row, ["event"]);
-      const heat = getCol(row, ["heat"]);
-      const flight = getCol(row, ["flight"]);
-
-      if (!id && !name) {
-        summary.skipped.push({ row: i + 1, reason: "Missing both Student ID and Name" });
-        continue;
-      }
-
-      const studentId = id || name.replace(/\s+/g, "-").toLowerCase();
-
-      if (!newStudents[studentId]) {
-        newStudents[studentId] = {
-          id: studentId,
-          name: name || studentId,
-          grade: grade || "",
-          gender: gender ? gender.toUpperCase().substring(0, 1) : "",
-          period: period || "",
-          photo: photo || undefined,
-          entries: [],
-        };
-        seenStudentsAdded.add(studentId);
-      } else {
-        const s = newStudents[studentId];
-        if (name && !seenStudentsAdded.has(studentId)) {
-          newStudents[studentId] = {
-            ...s,
-            name: name || s.name,
-            grade: grade || s.grade,
-            gender: gender ? gender.toUpperCase().substring(0, 1) : s.gender,
-            period: period || s.period,
-            photo: photo || s.photo,
-          };
-          seenStudentsUpdated.add(studentId);
-        }
-      }
-
-      if (eventName) {
-        const evId = generateEventId(eventName);
-        if (!newEvents[evId]) {
-          const cat = detectCategory(eventName);
-          newEvents[evId] = {
-            id: evId,
-            name: eventName,
-            category: cat,
-            groupingType: cat === "Track" ? "Heats" : "Flights",
-            scoringDirection: cat === "Track" ? "lower" : "higher",
-            unit: cat === "Track" ? "time" : "feet-inches",
-            attemptsAllowed: cat === "Track" ? 1 : 3,
-          };
-          summary.eventsCreated++;
-        }
-
-        const groupNum = parseInt(heat || flight || "0") || 0;
-        const existingEntry = newStudents[studentId].entries.find(e => e.eventId === evId);
-        if (!existingEntry) {
-          newStudents[studentId].entries.push({ eventId: evId, group: groupNum, marks: [] });
-        } else if (groupNum > 0) {
-          existingEntry.group = groupNum;
-        }
-      }
+    if (isResultsCSV(headers)) {
+      // ── Results import ──
+      const { updatedStudents, summary } = processResultsCSV(lines, headers, state.students, state.events);
+      updateState({ students: updatedStudents });
+      setSummary(summary);
+      toast({ title: `Results imported: ${summary.marksUpdated} athlete${summary.marksUpdated !== 1 ? "s" : ""} updated` });
+    } else {
+      // ── Roster import ──
+      const { updatedStudents, updatedEvents, summary } = processRosterCSV(lines, headers, state.students, state.events);
+      updateState({ students: updatedStudents, events: updatedEvents });
+      setSummary(summary);
+      toast({ title: `Roster import: ${summary.studentsAdded} added, ${summary.studentsUpdated} updated` });
     }
-
-    summary.studentsAdded = seenStudentsAdded.size;
-    summary.studentsUpdated = seenStudentsUpdated.size;
-
-    updateState({
-      students: Object.values(newStudents),
-      events: Object.values(newEvents),
-    });
-
-    setSummary(summary);
-    toast({ title: `Import complete: ${summary.studentsAdded} added, ${summary.studentsUpdated} updated` });
   };
 
   const handleFile = (file: File) => {
@@ -176,21 +335,17 @@ export default function Import() {
       toast({ title: "ID and Name are required", variant: "destructive" });
       return;
     }
-    const existing = state.students.find(s => s.id === manualStudent.id);
-    if (existing) {
+    if (state.students.find(s => s.id === manualStudent.id)) {
       toast({ title: "Student ID already exists", variant: "destructive" });
       return;
     }
-    const newStudents = [...state.students, {
-      id: manualStudent.id,
-      name: manualStudent.name,
-      grade: manualStudent.grade,
-      gender: manualStudent.gender,
-      period: manualStudent.period,
-      photo: manualStudent.photo || undefined,
-      entries: [],
-    }];
-    updateState({ students: newStudents });
+    updateState({
+      students: [...state.students, {
+        id: manualStudent.id, name: manualStudent.name, grade: manualStudent.grade,
+        gender: manualStudent.gender, period: manualStudent.period,
+        photo: manualStudent.photo || undefined, entries: [],
+      }],
+    });
     setManualOpen(false);
     setManualStudent({ id: "", name: "", grade: "", gender: "M", period: "", photo: "" });
     toast({ title: `${manualStudent.name} added` });
@@ -200,9 +355,10 @@ export default function Import() {
     <div className="space-y-6">
       <div>
         <h1 className="text-3xl font-black tracking-tight uppercase">Import</h1>
-        <p className="text-muted-foreground mt-1 text-lg">Import student roster via CSV</p>
+        <p className="text-muted-foreground mt-1 text-lg">Import roster or results from CSV</p>
       </div>
 
+      {/* Drop zone */}
       <div
         className={`border-2 border-dashed rounded-xl p-10 text-center transition-colors cursor-pointer ${dragging ? "border-primary bg-primary/10" : "border-border hover:border-primary/50"}`}
         onDragOver={e => { e.preventDefault(); setDragging(true); }}
@@ -216,36 +372,56 @@ export default function Import() {
           type="file"
           accept=".csv"
           className="hidden"
-          onChange={e => e.target.files?.[0] && handleFile(e.target.files[0])}
+          onChange={e => { e.target.files?.[0] && handleFile(e.target.files[0]); e.target.value = ""; }}
           data-testid="input-file-csv"
         />
         <Upload className="mx-auto h-12 w-12 text-muted-foreground mb-4" />
         <p className="text-lg font-bold uppercase mb-1">Drop CSV file here</p>
-        <p className="text-muted-foreground text-sm">or click to browse</p>
+        <p className="text-muted-foreground text-sm">or click to browse — roster or results, auto-detected</p>
       </div>
 
-      <Card className="bg-card border-secondary">
-        <CardContent className="p-5">
-          <h3 className="font-black uppercase text-sm mb-3 text-muted-foreground">Expected CSV Format</h3>
-          <code className="text-xs font-mono block bg-secondary/50 p-3 rounded leading-relaxed text-foreground/80">
-            Student ID, Photo, Name, Grade, Gender, Class Period, Event, Heat, Flight
-          </code>
-          <ul className="mt-3 space-y-1 text-xs text-muted-foreground">
-            <li>• Column order is flexible — headers are matched by name (case-insensitive)</li>
-            <li>• A student in multiple events = multiple rows with the same Student ID</li>
-            <li>• Events are auto-created if they don't exist (category guessed from name)</li>
-            <li>• Photo column should contain a URL; you can swap it for an upload later</li>
-            <li>• Heat / Flight column sets the initial group assignment</li>
-          </ul>
-        </CardContent>
-      </Card>
+      {/* Format reference cards */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <Card className="bg-card border-secondary">
+          <CardContent className="p-5">
+            <h3 className="font-black uppercase text-sm mb-3 flex items-center gap-2 text-muted-foreground">
+              <Users size={14} /> Roster CSV
+            </h3>
+            <code className="text-xs font-mono block bg-secondary/50 p-3 rounded leading-relaxed text-foreground/80 whitespace-pre-wrap">
+              Student ID, Name, Grade, Gender, Class Period, Event, Heat, Flight
+            </code>
+            <ul className="mt-3 space-y-1 text-xs text-muted-foreground">
+              <li>• Creates/updates student profiles</li>
+              <li>• Auto-creates events from the Event column</li>
+              <li>• One student per row; repeat rows for multiple events</li>
+            </ul>
+          </CardContent>
+        </Card>
 
+        <Card className="bg-card border-secondary">
+          <CardContent className="p-5">
+            <h3 className="font-black uppercase text-sm mb-3 flex items-center gap-2 text-muted-foreground">
+              <Trophy size={14} /> Results CSV
+            </h3>
+            <code className="text-xs font-mono block bg-secondary/50 p-3 rounded leading-relaxed text-foreground/80 whitespace-pre-wrap">
+              Student ID, Event, Attempt 1, Attempt 2, Attempt 3, Status
+            </code>
+            <ul className="mt-3 space-y-1 text-xs text-muted-foreground">
+              <li>• Auto-detected when "Attempt N" columns are present</li>
+              <li>• Use the exported Results CSV — fill in marks, re-import</li>
+              <li>• Best mark is recomputed automatically from attempts</li>
+              <li>• Student must already exist in the roster</li>
+            </ul>
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Manual add */}
       <div className="flex items-center gap-4">
         <div className="flex-1 border-t border-border" />
         <span className="text-xs font-bold uppercase text-muted-foreground">or add manually</span>
         <div className="flex-1 border-t border-border" />
       </div>
-
       <Button
         variant="outline"
         className="w-full font-bold uppercase h-12"
@@ -255,38 +431,56 @@ export default function Import() {
         Add Single Student
       </Button>
 
+      {/* Summary */}
       {summary && (
         <Card className="bg-card border-primary/30">
           <CardContent className="p-5">
             <div className="flex items-center justify-between mb-4">
               <h3 className="font-black uppercase flex items-center gap-2">
                 <CheckCircle className="h-5 w-5 text-primary" />
-                Import Summary
+                {summary.kind === "results" ? "Results Import Summary" : "Roster Import Summary"}
               </h3>
               <Button variant="ghost" size="icon" onClick={() => setSummary(null)}><X className="h-4 w-4" /></Button>
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-4">
-              {[
-                { label: "Rows Read", val: summary.totalRows },
-                { label: "Added", val: summary.studentsAdded },
-                { label: "Updated", val: summary.studentsUpdated },
-                { label: "Events Created", val: summary.eventsCreated },
-              ].map(({ label, val }) => (
-                <div key={label} className="text-center p-3 bg-secondary rounded-lg">
-                  <div className="text-2xl font-black text-primary">{val}</div>
-                  <div className="text-xs font-bold uppercase text-muted-foreground">{label}</div>
-                </div>
-              ))}
-            </div>
+
+            {summary.kind === "results" ? (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-4">
+                {[
+                  { label: "Rows Read", val: summary.totalRows },
+                  { label: "Marks Updated", val: summary.marksUpdated },
+                  { label: "Students Not Found", val: summary.studentsNotFound },
+                  { label: "Events Not Found", val: summary.eventsNotFound },
+                ].map(({ label, val }) => (
+                  <div key={label} className={`text-center p-3 rounded-lg ${val > 0 && label !== "Marks Updated" && label !== "Rows Read" ? "bg-destructive/10" : "bg-secondary"}`}>
+                    <div className={`text-2xl font-black ${val > 0 && label !== "Marks Updated" && label !== "Rows Read" ? "text-destructive" : "text-primary"}`}>{val}</div>
+                    <div className="text-xs font-bold uppercase text-muted-foreground">{label}</div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-4">
+                {[
+                  { label: "Rows Read", val: summary.totalRows },
+                  { label: "Added", val: summary.studentsAdded },
+                  { label: "Updated", val: summary.studentsUpdated },
+                  { label: "Events Created", val: summary.eventsCreated },
+                ].map(({ label, val }) => (
+                  <div key={label} className="text-center p-3 bg-secondary rounded-lg">
+                    <div className="text-2xl font-black text-primary">{val}</div>
+                    <div className="text-xs font-bold uppercase text-muted-foreground">{label}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+
             {summary.skipped.length > 0 && (
               <div>
                 <h4 className="font-bold uppercase text-sm text-destructive mb-2 flex items-center gap-1">
-                  <AlertCircle size={14} />
-                  {summary.skipped.length} Skipped Rows
+                  <AlertCircle size={14} /> {summary.skipped.length} Skipped
                 </h4>
                 <div className="space-y-1 max-h-40 overflow-y-auto">
-                  {summary.skipped.map(s => (
-                    <div key={s.row} className="text-xs font-mono bg-destructive/10 text-destructive px-3 py-1.5 rounded">
+                  {summary.skipped.map((s, i) => (
+                    <div key={i} className="text-xs font-mono bg-destructive/10 text-destructive px-3 py-1.5 rounded">
                       Row {s.row}: {s.reason}
                     </div>
                   ))}
@@ -297,6 +491,7 @@ export default function Import() {
         </Card>
       )}
 
+      {/* Manual student dialog */}
       <Dialog open={manualOpen} onOpenChange={setManualOpen}>
         <DialogContent>
           <DialogHeader>
