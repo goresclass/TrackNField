@@ -42,7 +42,7 @@ function StudentRow({ student, event, settings, onSave }: {
     setDirty(false);
   };
 
-  const unitHint = event.unit === "time" ? "12.45 or 1:03.20" : event.unit === "feet-inches" ? "15-04 or 15'4" : "4.52";
+  const unitHint = event.unit === "time" ? "12.45 or 1:03.20" : event.unit === "feet-inches" ? "15-04  or  15 4.5" : "4.52";
 
   return (
     <Card className="bg-card" data-testid={`card-result-${student.id}`}>
