@@ -5,6 +5,12 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
 
+const quickLinks = [
+  { href: "/heats", label: "Heats", icon: ListOrdered },
+  { href: "/results", label: "Results", icon: Trophy },
+  { href: "/import", label: "Import", icon: ImportIcon },
+];
+
 const navItems = [
   { href: "/", label: "Dashboard", icon: LayoutDashboard },
   { href: "/students", label: "Students", icon: Users },
@@ -116,6 +122,27 @@ export function AppLayout({ children }: { children: ReactNode }) {
               {currentPageLabel}
             </div>
           )}
+
+          <div className="ml-auto flex items-center gap-1.5">
+            {quickLinks.map(({ href, label, icon: Icon }) => {
+              const active = location === href;
+              return (
+                <Link key={href} href={href}>
+                  <div
+                    title={label}
+                    className={`flex flex-col items-center justify-center w-12 h-12 rounded-md border transition-colors cursor-pointer gap-0.5 ${
+                      active
+                        ? "bg-primary text-primary-foreground border-primary"
+                        : "bg-secondary border-border text-muted-foreground hover:text-foreground hover:border-primary/50"
+                    }`}
+                  >
+                    <Icon size={16} />
+                    <span className="text-[9px] font-black uppercase leading-none">{label}</span>
+                  </div>
+                </Link>
+              );
+            })}
+          </div>
         </header>
 
         <main className="flex-1 overflow-y-auto p-4 md:p-8">
