@@ -155,6 +155,8 @@ export default function Results() {
   const [selectedEventId, setSelectedEventId] = useState<string>(state.events[0]?.id ?? "");
   const [filterPeriod, setFilterPeriod] = useState<string>("");
   const [filterGroup, setFilterGroup] = useState<string>("");
+  const [filterGrade, setFilterGrade] = useState<string>("");
+  const [filterGender, setFilterGender] = useState<string>("");
   const [showRanking, setShowRanking] = useState(false);
 
   const event = state.events.find(e => e.id === selectedEventId);
@@ -167,14 +169,20 @@ export default function Results() {
   // Distinct periods from assigned students
   const periods = Array.from(new Set(assignedStudents.map(s => s.period).filter(Boolean))).sort();
 
+  // Distinct grades and genders
+  const grades = Array.from(new Set(assignedStudents.map(s => s.grade).filter(Boolean))).sort();
+  const genders = Array.from(new Set(assignedStudents.map(s => s.gender).filter(Boolean))).sort();
+
   // Distinct heats/flights
   const groups = Array.from(new Set(
     assignedStudents.map(s => s.entries.find(e => e.eventId === selectedEventId)?.group ?? 0)
   )).sort((a, b) => a - b);
 
-  // Apply period + group filters
+  // Apply all filters
   const filteredStudents = assignedStudents.filter(s => {
     if (filterPeriod && s.period !== filterPeriod) return false;
+    if (filterGrade && s.grade !== filterGrade) return false;
+    if (filterGender && s.gender !== filterGender) return false;
     if (filterGroup) {
       const g = s.entries.find(e => e.eventId === selectedEventId)?.group ?? 0;
       if (String(g) !== filterGroup) return false;
@@ -201,9 +209,11 @@ export default function Results() {
   const handleExport = async () => {
     if (!event) return;
     const periodLabel = filterPeriod ? `_period${filterPeriod}` : "";
+    const gradeLabel = filterGrade ? `_grade${filterGrade}` : "";
+    const genderLabel = filterGender ? `_${filterGender.toLowerCase()}` : "";
     const eventSlug = event.name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
     const date = new Date().toISOString().split("T")[0];
-    const filename = `${eventSlug}${periodLabel}_results_${date}.csv`;
+    const filename = `${eventSlug}${periodLabel}${gradeLabel}${genderLabel}_results_${date}.csv`;
 
     // Build attempt headers dynamically
     const attemptHeaders = Array.from({ length: event.attemptsAllowed }, (_, i) => `Attempt ${i + 1}`);
@@ -255,7 +265,9 @@ export default function Results() {
           <h1 className="text-3xl font-black tracking-tight uppercase">Results</h1>
           <p className="text-muted-foreground mt-1 text-lg">
             {filteredStudents.length} athlete{filteredStudents.length !== 1 ? "s" : ""}
-            {filterPeriod ? ` · Period ${filterPeriod}` : ""}
+            {filterPeriod ? ` · Per ${filterPeriod}` : ""}
+            {filterGrade ? ` · Gr ${filterGrade}` : ""}
+            {filterGender ? ` · ${filterGender}` : ""}
           </p>
         </div>
         <div className="flex gap-2 w-full sm:w-auto">
@@ -285,7 +297,7 @@ export default function Results() {
         {state.events.map(ev => (
           <button
             key={ev.id}
-            onClick={() => { setSelectedEventId(ev.id); setFilterGroup(""); setFilterPeriod(""); }}
+            onClick={() => { setSelectedEventId(ev.id); setFilterGroup(""); setFilterPeriod(""); setFilterGrade(""); setFilterGender(""); }}
             data-testid={`button-event-tab-${ev.id}`}
             className={`px-4 py-2 rounded font-bold uppercase text-sm border transition-colors ${
               selectedEventId === ev.id
@@ -297,6 +309,46 @@ export default function Results() {
           </button>
         ))}
       </div>
+
+      {/* Grade & Gender dropdowns */}
+      {(grades.length > 1 || genders.length > 1) && (
+        <div className="flex flex-wrap gap-2 items-center">
+          {grades.length > 1 && (
+            <select
+              className="h-9 px-3 py-1 bg-card border border-border rounded-md font-bold text-xs uppercase"
+              value={filterGrade}
+              onChange={e => setFilterGrade(e.target.value)}
+              data-testid="select-filter-grade"
+            >
+              <option value="">All Grades</option>
+              {grades.map(g => (
+                <option key={g} value={g}>Grade {g}</option>
+              ))}
+            </select>
+          )}
+          {genders.length > 1 && (
+            <select
+              className="h-9 px-3 py-1 bg-card border border-border rounded-md font-bold text-xs uppercase"
+              value={filterGender}
+              onChange={e => setFilterGender(e.target.value)}
+              data-testid="select-filter-gender"
+            >
+              <option value="">All Genders</option>
+              {genders.map(g => (
+                <option key={g} value={g}>{g === "M" ? "Boys (M)" : g === "F" ? "Girls (F)" : g}</option>
+              ))}
+            </select>
+          )}
+          {(filterGrade || filterGender) && (
+            <button
+              onClick={() => { setFilterGrade(""); setFilterGender(""); }}
+              className="text-xs font-bold uppercase text-muted-foreground hover:text-foreground px-2 py-1 rounded border border-border/50 hover:border-border transition-colors"
+            >
+              Clear
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Period filter tabs — only shown when there are multiple periods */}
       {periods.length > 1 && (
